@@ -4,7 +4,7 @@ const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 
 export function copyBytes(value: Bytes): Bytes {
-  return value.slice();
+  return Uint8Array.from(value);
 }
 
 export function compareBytes(left: Bytes, right: Bytes): number {
@@ -17,7 +17,10 @@ export function compareBytes(left: Bytes, right: Bytes): number {
 }
 
 export function bytesEqual(left: Bytes, right: Bytes): boolean {
-  return compareBytes(left, right) === 0;
+  return (
+    left === right ||
+    (left.length === right.length && compareBytes(left, right) === 0)
+  );
 }
 
 export function bytesToHex(value: Bytes): string {
@@ -50,7 +53,7 @@ function prefixSuccessor(prefix: Bytes): Bytes | undefined {
   for (let index = prefix.length - 1; index >= 0; index -= 1) {
     const byte = prefix[index];
     if (byte !== undefined && byte < 0xff) {
-      const successor = prefix.slice(0, index + 1);
+      const successor = copyBytes(prefix.subarray(0, index + 1));
       successor[index] = byte + 1;
       return successor;
     }

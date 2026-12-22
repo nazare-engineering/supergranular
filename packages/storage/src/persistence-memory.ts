@@ -9,9 +9,24 @@ import type {
 import type { Bytes, Hash } from "./types.js";
 
 export class MemoryPersistence implements GarbageCollectingPersistence {
-  readonly #blocks = new Map<string, Bytes>();
+  #blocks = new Map<string, Bytes>();
   readonly #roots = new Map<string, Hash>();
   #closed = false;
+
+  openView() {
+    this.#assertOpen();
+    const head = this.#roots.get("head");
+    if (!head) throw new StorageException({ tag: "corruption" });
+    const blocks = this.#blocks;
+    return {
+      head: copyBytes(head),
+      read: (hash: Hash) => {
+        const data = blocks.get(bytesToHex(hash));
+        return data && copyBytes(data);
+      },
+      close() {},
+    };
+  }
 
   async readRoot(name: string): Promise<Hash | null> {
     this.#assertOpen();
@@ -62,15 +77,17 @@ export class MemoryPersistence implements GarbageCollectingPersistence {
     expectedRoots: readonly RootReference[],
   ): Promise<number | null> {
     this.#assertOpen();
-    if (!rootsEqual(await this.listRoots(), expectedRoots)) return null;
+    if (
+      this.#roots.size !== expectedRoots.length ||
+      !expectedRoots.every(({ name, hash }) =>
+        sameNullableHash(this.#roots.get(name) ?? null, hash),
+      )
+    )
+      return null;
     const retained = new Set(reachable.map(bytesToHex));
-    let deleted = 0;
-    for (const id of this.#blocks.keys()) {
-      if (!retained.has(id)) {
-        this.#blocks.delete(id);
-        deleted += 1;
-      }
-    }
+    const next = new Map([...this.#blocks].filter(([id]) => retained.has(id)));
+    const deleted = this.#blocks.size - next.size;
+    this.#blocks = next;
     return deleted;
   }
 
@@ -98,20 +115,6 @@ export class MemoryPersistence implements GarbageCollectingPersistence {
 function sameNullableHash(left: Hash | null, right: Hash | null): boolean {
   if (!left || !right) return left === right;
   return bytesEqual(left, right);
-}
-
-function rootsEqual(
-  left: readonly RootReference[],
-  right: readonly RootReference[],
-): boolean {
-  return (
-    left.length === right.length &&
-    left.every(
-      (root, index) =>
-        root.name === right[index]?.name &&
-        bytesEqual(root.hash, right[index]?.hash ?? new Uint8Array()),
-    )
-  );
 }
 
 function hexToBytes(value: string): Uint8Array {

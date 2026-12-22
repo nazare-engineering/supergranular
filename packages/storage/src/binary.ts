@@ -1,4 +1,4 @@
-import { compareBytes, copyBytes } from "./bytes.js";
+import { compareBytes } from "./bytes.js";
 import { StorageException } from "./errors.js";
 import type { Bytes, Entry, Hash, RevisionId } from "./types.js";
 
@@ -36,7 +36,11 @@ export interface RevisionRecord {
 }
 
 export function encodeLeaf(entries: readonly Entry[]): Bytes {
-  const writer = new BinaryWriter(LEAF);
+  const size = entries.reduce(
+    (n, { key, value }) => n + 8 + key.length + value.length,
+    4,
+  );
+  const writer = new BinaryWriter(LEAF, size);
   writer.u32(entries.length);
   let previous: Bytes | undefined;
   for (const entry of entries) {
@@ -60,7 +64,11 @@ export function encodeInternal(children: readonly ChildReference[]): Bytes {
       "internal node must have children",
     );
   }
-  const writer = new BinaryWriter(INTERNAL);
+  const size = children.reduce(
+    (n, { maxKey, hash }) => n + 4 + maxKey.length + hash.length,
+    4,
+  );
+  const writer = new BinaryWriter(INTERNAL, size);
   writer.u32(children.length);
   let previous: Bytes | undefined;
   for (const child of children) {
@@ -93,7 +101,9 @@ export function encodeRevision(record: RevisionRecord): Bytes {
       "revision hashes must be 32 bytes",
     );
   }
-  const writer = new BinaryWriter(REVISION);
+  const size =
+    53 + (record.parent?.length ?? 0) + (record.metadata?.length ?? 0);
+  const writer = new BinaryWriter(REVISION, size);
   writer.u8(record.parent ? 1 : 0);
   if (record.parent) writer.fixed(record.parent);
   writer.fixed(record.root);
@@ -167,33 +177,35 @@ export function blockType(data: Bytes): "leaf" | "internal" | "revision" {
 }
 
 class BinaryWriter {
-  readonly #parts: Uint8Array[] = [MAGIC];
-  #length = MAGIC.length;
+  readonly #data: Uint8Array;
+  readonly #view: DataView;
+  #offset = MAGIC.length;
 
-  constructor(type: number) {
+  constructor(type: number, size: number) {
+    this.#data = new Uint8Array(MAGIC.length + 1 + size);
+    this.#view = new DataView(this.#data.buffer);
+    this.#data.set(MAGIC);
     this.u8(type);
   }
 
   u8(value: number): void {
-    this.fixed(Uint8Array.of(value));
+    this.#view.setUint8(this.#offset++, value);
   }
 
   u32(value: number): void {
     if (!Number.isSafeInteger(value) || value < 0 || value > MAX_U32) {
       throw new StorageException({ tag: "invalid-input" });
     }
-    const bytes = new Uint8Array(4);
-    new DataView(bytes.buffer).setUint32(0, value, false);
-    this.fixed(bytes);
+    this.#view.setUint32(this.#offset, value, false);
+    this.#offset += 4;
   }
 
   u64(value: bigint): void {
     if (value < 0n || value > MAX_U64) {
       throw new StorageException({ tag: "invalid-input" });
     }
-    const bytes = new Uint8Array(8);
-    new DataView(bytes.buffer).setBigUint64(0, value, false);
-    this.fixed(bytes);
+    this.#view.setBigUint64(this.#offset, value, false);
+    this.#offset += 8;
   }
 
   bytes(value: Bytes): void {
@@ -202,28 +214,23 @@ class BinaryWriter {
   }
 
   fixed(value: Bytes): void {
-    const copy = copyBytes(value);
-    this.#parts.push(copy);
-    this.#length += copy.length;
+    this.#data.set(value, this.#offset);
+    this.#offset += value.length;
   }
 
   finish(): Bytes {
-    const result = new Uint8Array(this.#length);
-    let offset = 0;
-    for (const part of this.#parts) {
-      result.set(part, offset);
-      offset += part.length;
-    }
-    return result;
+    return this.#data;
   }
 }
 
 class BinaryReader {
   readonly #data: Bytes;
+  readonly #view: DataView;
   #offset = 0;
 
   constructor(data: Bytes) {
     this.#data = data;
+    this.#view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   }
 
   header(): number {
@@ -237,25 +244,15 @@ class BinaryReader {
   }
 
   u8(): number {
-    return this.fixed(1)[0] ?? 0;
+    return this.#view.getUint8(this.#take(1));
   }
 
   u32(): number {
-    const value = this.fixed(4);
-    return new DataView(
-      value.buffer,
-      value.byteOffset,
-      value.byteLength,
-    ).getUint32(0, false);
+    return this.#view.getUint32(this.#take(4), false);
   }
 
   u64(): bigint {
-    const value = this.fixed(8);
-    return new DataView(
-      value.buffer,
-      value.byteOffset,
-      value.byteLength,
-    ).getBigUint64(0, false);
+    return this.#view.getBigUint64(this.#take(8), false);
   }
 
   bytes(): Bytes {
@@ -263,6 +260,12 @@ class BinaryReader {
   }
 
   fixed(length: number): Bytes {
+    // Internal decoded fields borrow the block; public reads copy at the boundary.
+    const offset = this.#take(length);
+    return this.#data.subarray(offset, offset + length);
+  }
+
+  #take(length: number): number {
     if (
       !Number.isSafeInteger(length) ||
       length < 0 ||
@@ -270,7 +273,7 @@ class BinaryReader {
     ) {
       throw corruption("truncated block");
     }
-    const result = this.#data.slice(this.#offset, this.#offset + length);
+    const result = this.#offset;
     this.#offset += length;
     return result;
   }

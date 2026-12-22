@@ -24,7 +24,15 @@ export interface RootReference {
   readonly hash: Hash;
 }
 
+export interface SnapshotView {
+  readonly head: Hash;
+  read(hash: Hash): Bytes | undefined;
+  close(): void;
+}
+
 export interface GarbageCollectingPersistence extends Persistence {
+  readonly experimentalPayloads?: boolean;
+  openView(): SnapshotView;
   listRoots(): Promise<readonly RootReference[]>;
   listBlocks(): Promise<readonly Hash[]>;
   sweepUnreachable(

@@ -1,4 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { bytesEqual, bytesToHex, copyBytes } from "./bytes.js";
 import { StorageException } from "./errors.js";
 import type {
@@ -9,16 +9,24 @@ import type {
 import type { Bytes, Hash } from "./types.js";
 
 const FORMAT_VERSION = Uint8Array.of(1);
+const EXPERIMENTAL_FORMAT = Uint8Array.of(255, 1);
 
 export interface SqlitePersistenceOptions {
   readonly path: string;
+  readonly experimentalPayloads?: boolean;
 }
 
 export class SqlitePersistence implements GarbageCollectingPersistence {
+  readonly experimentalPayloads: boolean;
   readonly #database!: DatabaseSync;
+  readonly #selectRoot!: StatementSync;
+  readonly #selectBlock!: StatementSync;
+  readonly #insertBlock!: StatementSync;
+  readonly #setRoot!: StatementSync;
   #closed = false;
 
   constructor(options: SqlitePersistenceOptions) {
+    this.experimentalPayloads = options.experimentalPayloads === true;
     try {
       this.#database = new DatabaseSync(options.path);
       this.#database.exec("PRAGMA journal_mode = WAL");
@@ -41,8 +49,62 @@ export class SqlitePersistence implements GarbageCollectingPersistence {
         ) WITHOUT ROWID;
       `);
       this.#validateFormat();
+      this.#selectRoot = this.#database.prepare(
+        "SELECT hash FROM roots WHERE name = ?",
+      );
+      this.#selectBlock = this.#database.prepare(
+        "SELECT data FROM blocks WHERE hash = ?",
+      );
+      this.#insertBlock = this.#database.prepare(
+        "INSERT INTO blocks(hash, data) VALUES (?, ?)",
+      );
+      this.#setRoot = this.#database.prepare(
+        "INSERT INTO roots(name, hash) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET hash = excluded.hash",
+      );
     } catch (error) {
       if (this.#database?.isOpen) this.#database.close();
+      throw translateSqliteError(error);
+    }
+  }
+
+  openView() {
+    this.#assertOpen();
+    const path = this.#database.location();
+    let reader: DatabaseSync | undefined;
+    try {
+      if (!path) {
+        // Private :memory: databases cannot be opened by a second connection.
+        const head = this.#readRootInTransaction("head");
+        if (!head) throw new StorageException({ tag: "corruption" });
+        const blocks = new Map(
+          this.#database
+            .prepare("SELECT hash,data FROM blocks")
+            .all()
+            .map((r) => [bytesToHex(asBytes(r.hash)), asBytes(r.data)]),
+        );
+        return {
+          head,
+          read: (h: Hash) => blocks.get(bytesToHex(h))?.slice(),
+          close: () => blocks.clear(),
+        };
+      }
+      reader = new DatabaseSync(path, { readOnly: true });
+      reader.exec("BEGIN");
+      // This first SELECT fixes the WAL end mark before resolving the revision.
+      const head = asBytes(
+        reader.prepare("SELECT hash FROM roots WHERE name='head'").get()?.hash,
+      );
+      const stmt = reader.prepare("SELECT data FROM blocks WHERE hash=?");
+      return {
+        head,
+        read: (h: Hash) => {
+          const row = stmt.get(h);
+          return row && asBytes(row.data);
+        },
+        close: () => reader?.close(),
+      };
+    } catch (error) {
+      reader?.close();
       throw translateSqliteError(error);
     }
   }
@@ -50,9 +112,7 @@ export class SqlitePersistence implements GarbageCollectingPersistence {
   async readRoot(name: string): Promise<Hash | null> {
     this.#assertOpen();
     try {
-      const row = this.#database
-        .prepare("SELECT hash FROM roots WHERE name = ?")
-        .get(name) as { hash?: unknown } | undefined;
+      const row = this.#selectRoot.get(name);
       return row?.hash === undefined ? null : copyBytes(asBytes(row.hash));
     } catch (error) {
       throw translateSqliteError(error);
@@ -64,12 +124,9 @@ export class SqlitePersistence implements GarbageCollectingPersistence {
   ): Promise<readonly (Bytes | null)[]> {
     this.#assertOpen();
     try {
-      const statement = this.#database.prepare(
-        "SELECT data FROM blocks WHERE hash = ?",
-      );
       return hashes.map((hash) => {
-        const row = statement.get(hash) as { data?: unknown } | undefined;
-        return row?.data === undefined ? null : copyBytes(asBytes(row.data));
+        const row = this.#selectBlock.get(hash);
+        return row?.data === undefined ? null : asBytes(row.data);
       });
     } catch (error) {
       throw translateSqliteError(error);
@@ -86,14 +143,8 @@ export class SqlitePersistence implements GarbageCollectingPersistence {
         return false;
       }
 
-      const readBlock = this.#database.prepare(
-        "SELECT data FROM blocks WHERE hash = ?",
-      );
-      const insertBlock = this.#database.prepare(
-        "INSERT INTO blocks(hash, data) VALUES (?, ?)",
-      );
       for (const block of publication.blocks) {
-        const row = readBlock.get(block.hash) as { data?: unknown } | undefined;
+        const row = this.#selectBlock.get(block.hash);
         if (row?.data !== undefined) {
           if (!bytesEqual(asBytes(row.data), block.data)) {
             throw new StorageException(
@@ -102,22 +153,18 @@ export class SqlitePersistence implements GarbageCollectingPersistence {
             );
           }
         } else {
-          insertBlock.run(block.hash, block.data);
+          this.#insertBlock.run(block.hash, block.data);
         }
       }
 
-      const nextExists = readBlock.get(publication.next);
+      const nextExists = this.#selectBlock.get(publication.next);
       if (!nextExists) {
         throw new StorageException(
           { tag: "corruption" },
           "published root block is missing",
         );
       }
-      this.#database
-        .prepare(
-          "INSERT INTO roots(name, hash) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET hash = excluded.hash",
-        )
-        .run(publication.rootName, publication.next);
+      this.#setRoot.run(publication.rootName, publication.next);
       this.#database.exec("COMMIT");
       return true;
     } catch (error) {
@@ -197,6 +244,9 @@ export class SqlitePersistence implements GarbageCollectingPersistence {
   }
 
   #validateFormat(): void {
+    const format = this.experimentalPayloads
+      ? EXPERIMENTAL_FORMAT
+      : FORMAT_VERSION;
     const statement = this.#database.prepare(
       "SELECT value FROM storage_metadata WHERE key = 'format-version'",
     );
@@ -206,10 +256,10 @@ export class SqlitePersistence implements GarbageCollectingPersistence {
         .prepare(
           "INSERT INTO storage_metadata(key, value) VALUES ('format-version', ?)",
         )
-        .run(FORMAT_VERSION);
+        .run(format);
       return;
     }
-    if (!bytesEqual(asBytes(row.value), FORMAT_VERSION)) {
+    if (!bytesEqual(asBytes(row.value), format)) {
       throw new StorageException({ tag: "unsupported-format" });
     }
   }
@@ -227,9 +277,7 @@ export class SqlitePersistence implements GarbageCollectingPersistence {
   }
 
   #readRootInTransaction(name: string): Hash | null {
-    const row = this.#database
-      .prepare("SELECT hash FROM roots WHERE name = ?")
-      .get(name) as { hash?: unknown } | undefined;
+    const row = this.#selectRoot.get(name);
     return row?.hash === undefined ? null : asBytes(row.hash);
   }
 

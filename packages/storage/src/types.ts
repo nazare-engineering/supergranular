@@ -51,6 +51,7 @@ export interface RevisionInfo {
 }
 
 export interface Snapshot {
+  close(): void;
   readonly revision: RevisionId;
   get(key: Key): Promise<Value | undefined>;
   has(key: Key): Promise<boolean>;

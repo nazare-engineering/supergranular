@@ -5,12 +5,20 @@ import {
 } from "./binary.js";
 import { bytesEqual, bytesToHex, compareBytes, copyBytes } from "./bytes.js";
 import { StorageException } from "./errors.js";
+import {
+  decodePayload,
+  encodePayload,
+  payloadHash,
+} from "./experimental-payload.js";
 import { hashBlock } from "./hash.js";
 import type { Block, GarbageCollectingPersistence } from "./persistence.js";
 import {
   buildTree,
   collectTreeHashes,
-  treeEntries,
+  diffInputs,
+  mutateTree,
+  replaceValue,
+  scanTree,
   treeGet,
 } from "./prolly.js";
 import type {
@@ -55,6 +63,7 @@ export async function createStorageEngine(
 class StorageEngine implements Storage {
   readonly #persistence: GarbageCollectingPersistence;
   readonly #clock: () => bigint;
+  readonly #snapshots = new Set<EngineSnapshot>();
   #closed = false;
 
   constructor(persistence: GarbageCollectingPersistence, clock: () => bigint) {
@@ -97,9 +106,47 @@ class StorageEngine implements Storage {
 
   async snapshot(revision?: RevisionId): Promise<Snapshot> {
     this.#assertOpen();
-    const id = revision ? requireBytes(revision) : await this.#requireHead();
-    const record = await this.#readRevision(id);
-    return new EngineSnapshot(this, id, record.root);
+    const view = this.#persistence.openView();
+    try {
+      const id = revision ? requireBytes(revision) : view.head;
+      const read = (hash: Hash) => {
+        const data = view.read(hash);
+        if (data && !bytesEqual(hashBlock(data), hash))
+          throw new StorageException(
+            { tag: "corruption" },
+            "block hash mismatch",
+          );
+        return data;
+      };
+      const data = read(id);
+      if (!data)
+        throw new StorageException({
+          tag: revision ? "revision-not-found" : "corruption",
+        });
+      const snap = new EngineSnapshot(
+        id,
+        decodeRevision(data).root,
+        async (h) => {
+          const bytes = read(h);
+          if (!bytes)
+            throw new StorageException(
+              { tag: "corruption" },
+              "tree block is missing",
+            );
+          return bytes;
+        },
+        () => {
+          view.close();
+          this.#snapshots.delete(snap);
+        },
+        this.#persistence.experimentalPayloads === true,
+      );
+      this.#snapshots.add(snap);
+      return snap;
+    } catch (error) {
+      view.close();
+      throw error;
+    }
   }
 
   async commit(request: CommitRequest): Promise<CommitOutcome> {
@@ -108,7 +155,7 @@ class StorageEngine implements Storage {
       throw new StorageException({ tag: "invalid-input" });
     }
     const expected = requireBytes(request.expected);
-    const mutations = request.mutations.map(copyMutation);
+    let mutations = request.mutations.map(copyMutation);
     const metadata =
       request.metadata === undefined
         ? undefined
@@ -118,18 +165,26 @@ class StorageEngine implements Storage {
       return { head, tag: "conflict" };
     }
 
+    const payloads: Block[] = [];
+    if (this.#persistence.experimentalPayloads) {
+      mutations = [
+        ...new Map(mutations.map((m) => [bytesToHex(m.key), m])).values(),
+      ].map((m) => {
+        if (m.tag === "delete") return m;
+        const encoded = encodePayload(m.value);
+        if (encoded.block) payloads.push(encoded.block);
+        return { ...m, value: encoded.value };
+      });
+    }
     const current = await this.#readRevision(head);
-    const entries = await treeEntries(current.root, (hash) =>
-      this.#readTreeBlock(hash),
-    );
-    const state = new Map(
-      entries.map((entry) => [bytesToHex(entry.key), entry]),
-    );
-    for (const mutation of mutations) applyMutation(state, mutation);
-    const nextEntries = [...state.values()].sort((left, right) =>
-      compareBytes(left.key, right.key),
-    );
-    const tree = buildTree(nextEntries);
+    const single = mutations.length === 1 ? mutations[0] : undefined;
+    const read = (hash: Hash) => this.#readTreeBlock(hash);
+    const replacement =
+      single?.tag === "put"
+        ? await replaceValue(current.root, single.key, single.value, read)
+        : undefined;
+    const tree =
+      replacement ?? (await mutateTree(current.root, mutations, read));
     const revision: RevisionRecord = {
       ...(metadata === undefined ? {} : { metadata }),
       parent: head,
@@ -139,7 +194,7 @@ class StorageEngine implements Storage {
     };
     const revisionBlock = makeBlock(encodeRevision(revision));
     const published = await this.#persistence.publish({
-      blocks: deduplicateBlocks([...tree.blocks, revisionBlock]),
+      blocks: deduplicateBlocks([...payloads, ...tree.blocks, revisionBlock]),
       expected: head,
       next: revisionBlock.hash,
       rootName: HEAD_ROOT,
@@ -233,32 +288,8 @@ class StorageEngine implements Storage {
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
+    for (const s of this.#snapshots) s.close();
     await this.#persistence.close();
-  }
-
-  assertOpen(): void {
-    this.#assertOpen();
-  }
-
-  async readValue(root: Hash, key: Key): Promise<Value | undefined> {
-    this.#assertOpen();
-    return treeGet(root, requireBytes(key), (hash) =>
-      this.#readTreeBlock(hash),
-    );
-  }
-
-  async readEntries(root: Hash, options?: ScanOptions): Promise<Entry[]> {
-    this.#assertOpen();
-    const normalized = normalizeScanOptions(options);
-    let entries = await treeEntries(
-      root,
-      (hash) => this.#readTreeBlock(hash),
-      normalized.range,
-    );
-    if (normalized.reverse) entries = entries.reverse();
-    if (normalized.limit !== undefined)
-      entries = entries.slice(0, normalized.limit);
-    return entries;
   }
 
   async *#iterateHistory(from?: RevisionId): AsyncIterable<RevisionInfo> {
@@ -284,16 +315,20 @@ class StorageEngine implements Storage {
     const from = await this.#readRevision(fromId);
     const to = await this.#readRevision(toId);
     if (bytesEqual(from.root, to.root)) return;
-    const beforeEntries = await treeEntries(
+    const [beforeEntries, afterEntries] = await diffInputs(
       from.root,
-      (hash) => this.#readTreeBlock(hash),
-      range,
-    );
-    const afterEntries = await treeEntries(
       to.root,
-      (hash) => this.#readTreeBlock(hash),
+      (h) => this.#readTreeBlock(h),
       range,
     );
+    const resolve = (value: Value) =>
+      readValue(value, this.#persistence.experimentalPayloads === true, (h) =>
+        this.#readTreeBlock(h),
+      );
+    const add = async (entry: Entry) =>
+      added({ ...entry, value: await resolve(entry.value) });
+    const remove = async (entry: Entry) =>
+      deleted({ ...entry, value: await resolve(entry.value) });
     let beforeIndex = 0;
     let afterIndex = 0;
 
@@ -305,24 +340,24 @@ class StorageEngine implements Storage {
       const before = beforeEntries[beforeIndex];
       const after = afterEntries[afterIndex];
       if (!before && after) {
-        yield added(after);
+        yield await add(after);
         afterIndex += 1;
       } else if (before && !after) {
-        yield deleted(before);
+        yield await remove(before);
         beforeIndex += 1;
       } else if (before && after) {
         const order = compareBytes(before.key, after.key);
         if (order < 0) {
-          yield deleted(before);
+          yield await remove(before);
           beforeIndex += 1;
         } else if (order > 0) {
-          yield added(after);
+          yield await add(after);
           afterIndex += 1;
         } else {
           if (!bytesEqual(before.value, after.value)) {
             yield {
-              after: copyBytes(after.value),
-              before: copyBytes(before.value),
+              after: await resolve(after.value),
+              before: await resolve(before.value),
               key: copyBytes(before.key),
               tag: "modified",
             };
@@ -343,11 +378,17 @@ class StorageEngine implements Storage {
     let current: RevisionId | null = start;
     let count = 0;
     while (current && count < limit) {
-      const record = await this.#markRevision(
-        current,
-        reachable,
-        retainedRevisions,
-      );
+      const record: RevisionRecord | undefined =
+        await this.#readRevisionOptional(current);
+      if (!record) {
+        if (count === 0)
+          throw new StorageException(
+            { tag: "corruption" },
+            "named root missing",
+          );
+        break;
+      }
+      await this.#markRevision(current, reachable, retainedRevisions, record);
       current = record.parent;
       count += 1;
     }
@@ -357,16 +398,26 @@ class StorageEngine implements Storage {
     id: RevisionId,
     reachable: Map<string, Hash>,
     retainedRevisions: Set<string>,
-  ): Promise<RevisionRecord> {
-    const record = await this.#readRevision(id);
+    known?: RevisionRecord,
+  ): Promise<void> {
+    const record = known ?? (await this.#readRevision(id));
     const revisionKey = bytesToHex(id);
     reachable.set(revisionKey, copyBytes(id));
     retainedRevisions.add(revisionKey);
-    const treeHashes = await collectTreeHashes(record.root, (hash) =>
-      this.#readTreeBlock(hash),
+    const treeHashes = await collectTreeHashes(
+      record.root,
+      (hash) => this.#readTreeBlock(hash),
+      this.#persistence.experimentalPayloads
+        ? async (entry) => {
+            const hash = payloadHash(entry.value);
+            if (hash && !reachable.has(bytesToHex(hash))) {
+              decodePayload(await this.#readTreeBlock(hash));
+              reachable.set(bytesToHex(hash), hash);
+            }
+          }
+        : undefined,
     );
     for (const hash of treeHashes) reachable.set(bytesToHex(hash), hash);
-    return record;
   }
 
   async #requireHead(): Promise<RevisionId> {
@@ -406,7 +457,7 @@ class StorageEngine implements Storage {
     if (!bytesEqual(hashBlock(data), hash)) {
       throw new StorageException({ tag: "corruption" }, "block hash mismatch");
     }
-    return copyBytes(data);
+    return data;
   }
 
   #readTimestamp(): bigint {
@@ -427,39 +478,83 @@ class StorageEngine implements Storage {
 
 class EngineSnapshot implements Snapshot {
   readonly revision: RevisionId;
-  readonly #engine: StorageEngine;
   readonly #root: Hash;
-
-  constructor(engine: StorageEngine, revision: RevisionId, root: Hash) {
-    this.#engine = engine;
+  #read: ((h: Hash) => Promise<Bytes>) | undefined;
+  #release: (() => void) | undefined;
+  readonly #experimentalPayloads: boolean;
+  constructor(
+    revision: RevisionId,
+    root: Hash,
+    read: (h: Hash) => Promise<Bytes>,
+    release: () => void,
+    experimentalPayloads: boolean,
+  ) {
+    this.#experimentalPayloads = experimentalPayloads;
+    this.#read = read;
+    this.#release = release;
     this.revision = copyBytes(revision);
     this.#root = copyBytes(root);
   }
 
+  close() {
+    this.#read = undefined;
+    this.#release?.();
+    this.#release = undefined;
+  }
+  assertOpen() {
+    if (!this.#read) throw new StorageException({ tag: "closed" });
+  }
+  #block = (h: Hash) => {
+    const read = this.#read;
+    if (!read) throw new StorageException({ tag: "closed" });
+    return read(h);
+  };
   async get(key: Key): Promise<Value | undefined> {
-    return this.#engine.readValue(this.#root, key);
+    const value = await treeGet(this.#root, requireBytes(key), this.#block);
+    return value === undefined || !this.#experimentalPayloads
+      ? value
+      : this.readValue(value);
   }
 
   async has(key: Key): Promise<boolean> {
     return (await this.get(key)) !== undefined;
   }
 
+  readValue(value: Value): Promise<Value> {
+    return readValue(value, this.#experimentalPayloads, this.#block);
+  }
+
   scan(options?: ScanOptions): AsyncIterable<Entry> {
-    this.#engine.assertOpen();
-    const normalized = normalizeScanOptions(options);
-    const entries = this.#engine.readEntries(this.#root, normalized);
-    return iterateEntries(this.#engine, entries);
+    this.assertOpen();
+    const n = normalizeScanOptions(options);
+    return iterateEntries(this, () =>
+      scanTree(this.#root, this.#block, n.range, n.reverse, n.limit),
+    );
   }
 }
 
 async function* iterateEntries(
-  engine: StorageEngine,
-  entries: Promise<readonly Entry[]>,
+  engine: EngineSnapshot,
+  entries: () => Promise<readonly Entry[]>,
 ): AsyncIterable<Entry> {
-  for (const entry of await entries) {
+  engine.assertOpen();
+  for (const entry of await entries()) {
     engine.assertOpen();
-    yield { key: copyBytes(entry.key), value: copyBytes(entry.value) };
+    yield {
+      key: copyBytes(entry.key),
+      value: await engine.readValue(entry.value),
+    };
   }
+}
+
+async function readValue(
+  value: Value,
+  experimental: boolean,
+  read: (h: Hash) => Promise<Bytes>,
+): Promise<Value> {
+  if (!experimental) return copyBytes(value);
+  const hash = payloadHash(value);
+  return copyBytes(hash ? decodePayload(await read(hash)) : value.subarray(1));
 }
 
 function revisionInfo(id: RevisionId, record: RevisionRecord): RevisionInfo {
@@ -498,17 +593,6 @@ function copyMutation(mutation: Mutation): Mutation {
     return { key: requireBytes(mutation.key), tag: "delete" };
   }
   throw new StorageException({ tag: "invalid-input" });
-}
-
-function applyMutation(state: Map<string, Entry>, mutation: Mutation): void {
-  const id = bytesToHex(mutation.key);
-  if (mutation.tag === "delete") state.delete(id);
-  else {
-    state.set(id, {
-      key: copyBytes(mutation.key),
-      value: copyBytes(mutation.value),
-    });
-  }
 }
 
 function normalizeScanOptions(options?: ScanOptions): {

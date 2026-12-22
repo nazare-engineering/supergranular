@@ -20,11 +20,21 @@ Internal chunks:
 
 The final partial chunk is always emitted. Empty state is one empty leaf. Nodes are immutable content-addressed blocks; rebuilding a state reuses blocks whose canonical bytes remain unchanged.
 
-The v1 implementation rebuilds from the logical ordered state on commit. Content-defined boundaries preserve structural sharing, but future implementations may apply mutations incrementally while producing identical roots.
+## Incremental commits
+
+Replacing one existing value rewrites only its leaf and ancestors, because values do not affect chunk boundaries. A byte-identical replacement or empty mutation batch reuses the root; a successful commit still creates a revision.
+
+For inserts, deletes, and mixed batches, the engine keeps the last mutation per key and sorts those mutations by key. For up to 32 distinct edited keys it first tries rewriting only affected paths: every edited leaf must preserve its maximum key and remain a single canonical chunk. The final leaf may be partial. If any partition changes shape, the engine discards the tentative blocks and falls back to indexing leaf references and merging mutations into affected leaves in order. An untouched leaf is reused when the chunker is at a boundary. Otherwise, the engine continues rechunking until it reaches another old leaf boundary with no pending entries. Appends are merged into the final leaf, which may have been a partial chunk.
+
+The internal levels are rebuilt from the resulting leaf references, and only new blocks are passed to publication. This avoids reading all values on sparse writes, but still visits the internal index; a shift in chunk boundaries can require scanning many leaves before boundaries realign. The full builder remains the canonical reference: incremental commits must produce exactly the same root bytes.
+
+## External payload experiment (not format v1)
+
+`node benchmarks/storage/geo-ops.mjs 5 compare` compares v1 inline values against an internal SQLite prototype. The prototype stores values of 64 KiB or more in addressable blocks and leaves references in the tree. Publication includes payloads atomically, and GC follows references from retained leaves. Experimental databases have a separate format marker and cannot be opened through public `openStorage()`. This is not a migration path or a compatibility promise.
 
 ## Diff
 
-Equal roots produce an empty diff without reading tree contents. Unequal roots are scanned and merge-compared in key order. Future implementations may skip aligned equal subtrees more aggressively without changing results.
+Equal roots produce an empty diff without reading tree contents. Aligned child partitions skip equal subtrees by hash. If partition boundaries differ, that partition falls back to scanning and merge-comparing entries in key order.
 
 ## Garbage collection
 

@@ -74,6 +74,12 @@ await storage.collectGarbage({
 
 `keepLatest` must be at least one. Explicitly retained revisions keep their revision record and state tree. Parent revisions outside retention become unavailable, and history stops at the retention boundary.
 
+### Snapshot lifetime
+
+An open snapshot remains readable even if another connection prunes its revision. A new request for that revision then fails with `revision-not-found`. Call `snapshot.close()` in `finally` when finished; closing the store also releases its snapshots. Operations on a released snapshot fail with `closed`.
+
+Each file-backed SQLite snapshot holds a separate read-only WAL transaction. Keep snapshots short-lived: a long-running reader can delay checkpoint reclamation. In memory, readers keep references to immutable blocks; pruning swaps out the live block map. An open snapshot is **not** a durable pin across restarts. These guarantees apply to `Snapshot`, not to a separate `history()` or `diff()` traversal racing GC.
+
 ## Format documentation
 
 - [`../../specs/storage/binary-format.md`](../../specs/storage/binary-format.md)

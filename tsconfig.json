@@ -1,0 +1,8 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/storage" },
+    { "path": "./packages/graph" },
+    { "path": "./packages/compute" }
+  ]
+}

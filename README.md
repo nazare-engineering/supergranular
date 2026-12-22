@@ -4,7 +4,7 @@ Standalone pnpm workspace for KBS packages.
 
 ## Packages
 
-- `@kbs/storage` — storage interfaces and implementations
+- `@kbs/storage` — versioned binary KV semantics and in-memory reference implementation
 - `@kbs/graph` — graph primitives
 - `@kbs/compute` — computation primitives
 
@@ -32,3 +32,7 @@ import {} from "@kbs/storage";
 ```
 
 Do not import from package `src/` directories.
+
+## Storage status
+
+`@kbs/storage` v0.1 implements immutable revisions, snapshots, optimistic commits, scans, history, diffs, stable binary blocks, deterministic Prolly Trees, in-memory and SQLite persistence, defensive byte ownership, typed errors, retention, and garbage collection.

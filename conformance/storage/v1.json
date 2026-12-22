@@ -1,0 +1,23 @@
+{
+  "format": "kbs-storage-v1",
+  "hash": "sha256",
+  "hashDomainUtf8": "KBS/storage/block/v1\\0",
+  "vectors": {
+    "emptyLeaf": {
+      "data": "4b4253010100000000",
+      "hash": "8500548b3b66c70073aad5d6b238191e9738955135241a60ae883397246a0441"
+    },
+    "singleEntryLeaf": {
+      "data": "4b425301010000000100000001610000000162",
+      "hash": "9f090699bcea86886763cb8caffa8a4c027ca5d94c268af6001e4cb76f14a606"
+    },
+    "singleChildInternal": {
+      "data": "4b425301020000000100000001619f090699bcea86886763cb8caffa8a4c027ca5d94c268af6001e4cb76f14a606",
+      "hash": "822ec09ebd092c9a2f1d82ee4b4bd68c1730f903146084e53f5081c9574f01d8"
+    },
+    "genesisRevision": {
+      "data": "4b42530103008500548b3b66c70073aad5d6b238191e9738955135241a60ae883397246a044100000000000000000000000000000000ffffffff",
+      "hash": "c326d480c2dee588187568e76bba89bcf6f0223077c8f94441a293d2be60fae3"
+    }
+  }
+}

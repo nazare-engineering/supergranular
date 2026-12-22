@@ -1,17 +1,17 @@
-# KBS/storage binary format v1
+# KBS/storage binary format v2
 
-Status: stable for format version `1`.
+SQLite stores format marker `02` in `storage_metadata` under `format-version`. Older and experimental markers are rejected. No migration is provided; use a fresh database.
 
 All integers are unsigned big-endian. Hashes are 32-byte SHA-256 values. Every block hash is:
 
 ```text
-SHA-256(UTF8("KBS/storage/block/v1\\0") || block_data)
+SHA-256(UTF8("KBS/storage/block/v2\0") || block_data)
 ```
 
 Every block starts with:
 
 ```text
-4 bytes  magic: 4b 42 53 01 ("KBS" + format version 1)
+4 bytes  magic: 4b 42 53 02 ("KBS" + format version 2)
 1 byte   block type
 ```
 
@@ -23,8 +23,10 @@ Byte strings use `u32 length || bytes`. A length of `0xffffffff` is reserved for
 u32 entry_count
 repeat entry_count:
   bytes key
-  bytes value
+  bytes encoded_value
 ```
+
+Values smaller than 65,536 bytes encode as `00 || value`. Values of 65,536 bytes or more encode as `01 || payload_hash` (33 bytes total). Empty values encode as one byte `00`.
 
 Keys are strictly increasing by unsigned lexicographic byte order.
 
@@ -53,4 +55,8 @@ u32 metadata_length_or_ffffffff
 
 Revision identity is the revision block hash. `sequence` starts at zero for genesis and increments by one per successful linear commit.
 
-Portable vectors live in `conformance/storage/v1.json`. Any incompatible encoding change requires a new format version and migration path.
+## Payload block (`type = 4`)
+
+After the common header, the remainder is the raw value, at least 65,536 bytes long. Its hash is calculated exactly as for other blocks. Publication is atomic with the referencing tree and revision. GC follows references from retained leaves.
+
+Portable vectors: `conformance/storage/v2.json`. `hashDomainHex` includes the final NUL byte. The old v1 vectors are archival only.

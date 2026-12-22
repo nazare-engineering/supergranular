@@ -10,6 +10,7 @@ import {
 } from "./binary.js";
 import { bytesToHex } from "./bytes.js";
 import { hashBlock } from "./hash.js";
+import { decodePayload, encodePayload } from "./payload.js";
 
 interface Fixtures {
   readonly vectors: {
@@ -20,13 +21,18 @@ interface Fixtures {
       readonly hash: string;
     };
     readonly genesisRevision: { readonly data: string; readonly hash: string };
+    readonly payload: {
+      readonly repeatByte: number;
+      readonly length: number;
+      readonly hash: string;
+    };
   };
 }
 
-test("stable v1 empty-tree and genesis revision vectors", async () => {
+test("stable v2 block vectors", async () => {
   const fixtures = JSON.parse(
     await readFile(
-      new URL("../../../conformance/storage/v1.json", import.meta.url),
+      new URL("../../../conformance/storage/v2.json", import.meta.url),
       "utf8",
     ),
   ) as Fixtures;
@@ -40,7 +46,10 @@ test("stable v1 empty-tree and genesis revision vectors", async () => {
   assert.deepEqual(decodeTreeNode(emptyLeaf), { entries: [], tag: "leaf" });
 
   const singleEntryLeaf = encodeLeaf([
-    { key: Uint8Array.of(0x61), value: Uint8Array.of(0x62) },
+    {
+      key: Uint8Array.of(0x61),
+      value: encodePayload(Uint8Array.of(0x62)).value,
+    },
   ]);
   assert.equal(
     bytesToHex(singleEntryLeaf),
@@ -59,6 +68,14 @@ test("stable v1 empty-tree and genesis revision vectors", async () => {
     bytesToHex(hashBlock(internal)),
     fixtures.vectors.singleChildInternal.hash,
   );
+
+  const fixture = fixtures.vectors.payload;
+  const value = new Uint8Array(fixture.length).fill(fixture.repeatByte);
+  const external = encodePayload(value);
+  assert.ok(external.block);
+  assert.equal(bytesToHex(external.block.hash), fixture.hash);
+  assert.equal(bytesToHex(external.value), `01${fixture.hash}`);
+  assert.deepEqual(decodePayload(external.block.data), value);
 
   const revision = encodeRevision({
     parent: null,

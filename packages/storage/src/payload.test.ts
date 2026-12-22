@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createStorageEngine } from "./engine.js";
-import { openStorage, StorageException } from "./index.js";
+import { openStorage } from "./index.js";
 import { SqlitePersistence } from "./persistence-sqlite.js";
 import type { Mutation, Storage } from "./types.js";
 
@@ -14,12 +14,10 @@ async function apply(store: Storage, mutations: readonly Mutation[]) {
   return r.revision;
 }
 
-test("experimental payload references survive reopen and retain only live payloads", async () => {
+test("default v2 payload references survive reopen and retain only live payloads", async () => {
   const dir = await mkdtemp(join(tmpdir(), "kbs-payload-"));
   const path = join(dir, "db");
-  const backend = () =>
-    new SqlitePersistence({ path, experimentalPayloads: true });
-  let persistence = backend();
+  const persistence = new SqlitePersistence({ path });
   let store = await createStorageEngine(persistence);
   try {
     const key = Uint8Array.of(1),
@@ -36,14 +34,7 @@ test("experimental payload references survive reopen and retain only live payloa
     assert.equal((await persistence.listBlocks()).length, 5);
     const newer = await apply(store, [{ tag: "put", key, value: updated }]);
     await store.close();
-    await assert.rejects(
-      openStorage({ path }),
-      (e) =>
-        e instanceof StorageException &&
-        e.storageError.tag === "unsupported-format",
-    );
-    persistence = backend();
-    store = await createStorageEngine(persistence);
+    store = await openStorage({ path });
     const old = await store.snapshot(older);
     assert.deepEqual(await old.get(key), original);
     const current = await store.snapshot();

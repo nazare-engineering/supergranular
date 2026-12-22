@@ -26,12 +26,11 @@ export interface RootReference {
 
 export interface SnapshotView {
   readonly head: Hash;
-  read(hash: Hash): Bytes | undefined;
+  read(hash: Hash): Bytes | undefined | Promise<Bytes | undefined>;
   close(): void;
 }
 
 export interface GarbageCollectingPersistence extends Persistence {
-  readonly experimentalPayloads?: boolean;
   openView(): SnapshotView;
   listRoots(): Promise<readonly RootReference[]>;
   listBlocks(): Promise<readonly Hash[]>;

@@ -13,7 +13,7 @@ Embedded, versioned byte-key/byte-value storage for KBS.
 - Net revision diffs
 - Defensive byte-buffer ownership
 - Typed storage exceptions
-- Stable binary block format v1
+- Binary block format v2 with separate payload blocks for values of 64 KiB or more
 - SHA-256 content addressing
 - Deterministic content-defined Prolly Tree chunking
 - Structural sharing between revisions
@@ -78,11 +78,13 @@ await storage.collectGarbage({
 
 An open snapshot remains readable even if another connection prunes its revision. A new request for that revision then fails with `revision-not-found`. Call `snapshot.close()` in `finally` when finished; closing the store also releases its snapshots. Operations on a released snapshot fail with `closed`.
 
-Each file-backed SQLite snapshot holds a separate read-only WAL transaction. Keep snapshots short-lived: a long-running reader can delay checkpoint reclamation. In memory, readers keep references to immutable blocks; pruning swaps out the live block map. An open snapshot is **not** a durable pin across restarts. These guarantees apply to `Snapshot`, not to a separate `history()` or `diff()` traversal racing GC.
+Each file-backed SQLite snapshot holds a separate read-only WAL transaction. Keep snapshots short-lived: a long-running reader can delay checkpoint reclamation. In memory, readers keep references to immutable blocks; pruning swaps out the live block map. An open snapshot is **not** a durable pin across restarts. `history()` and `diff()` hold their own read view until iteration finishes, the iterator is returned, or the store closes.
 
 ## Format documentation
+
+Old databases fail with `unsupported-format`. No migration is provided; use a fresh path for v2.
 
 - [`../../specs/storage/binary-format.md`](../../specs/storage/binary-format.md)
 - [`../../specs/storage/algorithms.md`](../../specs/storage/algorithms.md)
 - [`../../specs/storage/invariants.md`](../../specs/storage/invariants.md)
-- [`../../conformance/storage/v1.json`](../../conformance/storage/v1.json)
+- [`../../conformance/storage/v2.json`](../../conformance/storage/v2.json)

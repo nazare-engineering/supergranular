@@ -5,13 +5,13 @@ import {
 } from "./binary.js";
 import { bytesEqual, bytesToHex, compareBytes, copyBytes } from "./bytes.js";
 import { StorageException } from "./errors.js";
-import {
-  decodePayload,
-  encodePayload,
-  payloadHash,
-} from "./experimental-payload.js";
 import { hashBlock } from "./hash.js";
-import type { Block, GarbageCollectingPersistence } from "./persistence.js";
+import { decodePayload, encodePayload, payloadHash } from "./payload.js";
+import type {
+  Block,
+  GarbageCollectingPersistence,
+  SnapshotView,
+} from "./persistence.js";
 import {
   buildTree,
   collectTreeHashes,
@@ -64,6 +64,7 @@ class StorageEngine implements Storage {
   readonly #persistence: GarbageCollectingPersistence;
   readonly #clock: () => bigint;
   readonly #snapshots = new Set<EngineSnapshot>();
+  readonly #views = new Set<SnapshotView>();
   #closed = false;
 
   constructor(persistence: GarbageCollectingPersistence, clock: () => bigint) {
@@ -106,19 +107,11 @@ class StorageEngine implements Storage {
 
   async snapshot(revision?: RevisionId): Promise<Snapshot> {
     this.#assertOpen();
-    const view = this.#persistence.openView();
+    const view = this.#openView();
     try {
       const id = revision ? requireBytes(revision) : view.head;
-      const read = (hash: Hash) => {
-        const data = view.read(hash);
-        if (data && !bytesEqual(hashBlock(data), hash))
-          throw new StorageException(
-            { tag: "corruption" },
-            "block hash mismatch",
-          );
-        return data;
-      };
-      const data = read(id);
+      const data = await readViewBlock(view, id);
+      this.#assertOpen();
       if (!data)
         throw new StorageException({
           tag: revision ? "revision-not-found" : "corruption",
@@ -126,20 +119,11 @@ class StorageEngine implements Storage {
       const snap = new EngineSnapshot(
         id,
         decodeRevision(data).root,
-        async (h) => {
-          const bytes = read(h);
-          if (!bytes)
-            throw new StorageException(
-              { tag: "corruption" },
-              "tree block is missing",
-            );
-          return bytes;
-        },
+        (h) => requireViewBlock(view, h),
         () => {
           view.close();
           this.#snapshots.delete(snap);
         },
-        this.#persistence.experimentalPayloads === true,
       );
       this.#snapshots.add(snap);
       return snap;
@@ -155,46 +139,51 @@ class StorageEngine implements Storage {
       throw new StorageException({ tag: "invalid-input" });
     }
     const expected = requireBytes(request.expected);
-    let mutations = request.mutations.map(copyMutation);
+    const input = request.mutations.map(copyMutation);
     const metadata =
       request.metadata === undefined
         ? undefined
         : requireBytes(request.metadata);
-    const head = await this.#requireHead();
-    if (!bytesEqual(expected, head)) {
-      return { head, tag: "conflict" };
-    }
-
-    const payloads: Block[] = [];
-    if (this.#persistence.experimentalPayloads) {
-      mutations = [
-        ...new Map(mutations.map((m) => [bytesToHex(m.key), m])).values(),
+    const view = this.#openView();
+    const head = view.head;
+    let blocks: Block[];
+    let revisionBlock: Block;
+    try {
+      if (!bytesEqual(expected, head)) return { head, tag: "conflict" };
+      const payloads: Block[] = [];
+      const mutations = [
+        ...new Map(input.map((m) => [bytesToHex(m.key), m])).values(),
       ].map((m) => {
         if (m.tag === "delete") return m;
         const encoded = encodePayload(m.value);
         if (encoded.block) payloads.push(encoded.block);
         return { ...m, value: encoded.value };
       });
+      const current = decodeRevision(await requireViewBlock(view, head));
+      const single = mutations.length === 1 ? mutations[0] : undefined;
+      const read = (hash: Hash) => requireViewBlock(view, hash);
+      const replacement =
+        single?.tag === "put"
+          ? await replaceValue(current.root, single.key, single.value, read)
+          : undefined;
+      const tree =
+        replacement ?? (await mutateTree(current.root, mutations, read));
+      const revision: RevisionRecord = {
+        ...(metadata === undefined ? {} : { metadata }),
+        parent: head,
+        root: tree.root,
+        sequence: current.sequence + 1n,
+        timestamp: this.#readTimestamp(),
+      };
+      revisionBlock = makeBlock(encodeRevision(revision));
+      blocks = deduplicateBlocks([...payloads, ...tree.blocks, revisionBlock]);
+    } finally {
+      view.close();
     }
-    const current = await this.#readRevision(head);
-    const single = mutations.length === 1 ? mutations[0] : undefined;
-    const read = (hash: Hash) => this.#readTreeBlock(hash);
-    const replacement =
-      single?.tag === "put"
-        ? await replaceValue(current.root, single.key, single.value, read)
-        : undefined;
-    const tree =
-      replacement ?? (await mutateTree(current.root, mutations, read));
-    const revision: RevisionRecord = {
-      ...(metadata === undefined ? {} : { metadata }),
-      parent: head,
-      root: tree.root,
-      sequence: current.sequence + 1n,
-      timestamp: this.#readTimestamp(),
-    };
-    const revisionBlock = makeBlock(encodeRevision(revision));
+    // Publish against the live head, not the read transaction's head.
+    this.#assertOpen();
     const published = await this.#persistence.publish({
-      blocks: deduplicateBlocks([...payloads, ...tree.blocks, revisionBlock]),
+      blocks,
       expected: head,
       next: revisionBlock.hash,
       rootName: HEAD_ROOT,
@@ -289,21 +278,49 @@ class StorageEngine implements Storage {
     if (this.#closed) return;
     this.#closed = true;
     for (const s of this.#snapshots) s.close();
+    for (const view of this.#views) view.close();
     await this.#persistence.close();
   }
 
+  #openView(): SnapshotView {
+    this.#assertOpen();
+    const backend = this.#persistence.openView();
+    const view: SnapshotView = {
+      head: backend.head,
+      read: (hash) => {
+        this.#assertOpen();
+        return backend.read(hash);
+      },
+      close: () => {
+        if (this.#views.delete(view)) backend.close();
+      },
+    };
+    this.#views.add(view);
+    return view;
+  }
+
   async *#iterateHistory(from?: RevisionId): AsyncIterable<RevisionInfo> {
-    let current: RevisionId | null = from ?? (await this.#requireHead());
-    let first = true;
-    while (current) {
-      this.#assertOpen();
-      const record: RevisionRecord | undefined = first
-        ? await this.#readRevision(current)
-        : await this.#readRevisionOptional(current);
-      if (!record) return;
-      yield revisionInfo(current, record);
-      current = record.parent;
-      first = false;
+    const view = this.#openView();
+    try {
+      let current: RevisionId | null = from ?? view.head;
+      let first = true;
+      while (current) {
+        const data = await readViewBlock(view, current);
+        this.#assertOpen();
+        if (!data) {
+          if (first)
+            throw new StorageException({
+              tag: from ? "revision-not-found" : "corruption",
+            });
+          return;
+        }
+        const record = decodeRevision(data);
+        yield revisionInfo(current, record);
+        current = record.parent;
+        first = false;
+      }
+    } finally {
+      view.close();
     }
   }
 
@@ -312,59 +329,50 @@ class StorageEngine implements Storage {
     toId: RevisionId,
     range?: KeyRange,
   ): AsyncIterable<Change> {
-    const from = await this.#readRevision(fromId);
-    const to = await this.#readRevision(toId);
+    const view = this.#openView();
+    try {
+      yield* this.#diffView(view, fromId, toId, range);
+    } finally {
+      view.close();
+    }
+  }
+
+  async *#diffView(
+    view: SnapshotView,
+    fromId: RevisionId,
+    toId: RevisionId,
+    range?: KeyRange,
+  ): AsyncIterable<Change> {
+    const revision = async (id: RevisionId) => {
+      const data = await readViewBlock(view, id);
+      if (!data) throw new StorageException({ tag: "revision-not-found" });
+      return decodeRevision(data);
+    };
+    const from = await revision(fromId);
+    const to = await revision(toId);
+    const read = (hash: Hash) => requireViewBlock(view, hash);
     if (bytesEqual(from.root, to.root)) return;
-    const [beforeEntries, afterEntries] = await diffInputs(
+    for await (const [before, after] of diffInputs(
       from.root,
       to.root,
-      (h) => this.#readTreeBlock(h),
+      read,
       range,
-    );
-    const resolve = (value: Value) =>
-      readValue(value, this.#persistence.experimentalPayloads === true, (h) =>
-        this.#readTreeBlock(h),
-      );
-    const add = async (entry: Entry) =>
-      added({ ...entry, value: await resolve(entry.value) });
-    const remove = async (entry: Entry) =>
-      deleted({ ...entry, value: await resolve(entry.value) });
-    let beforeIndex = 0;
-    let afterIndex = 0;
-
-    while (
-      beforeIndex < beforeEntries.length ||
-      afterIndex < afterEntries.length
-    ) {
+    )) {
       this.#assertOpen();
-      const before = beforeEntries[beforeIndex];
-      const after = afterEntries[afterIndex];
       if (!before && after) {
-        yield await add(after);
-        afterIndex += 1;
+        yield added({ ...after, value: await readValue(after.value, read) });
       } else if (before && !after) {
-        yield await remove(before);
-        beforeIndex += 1;
-      } else if (before && after) {
-        const order = compareBytes(before.key, after.key);
-        if (order < 0) {
-          yield await remove(before);
-          beforeIndex += 1;
-        } else if (order > 0) {
-          yield await add(after);
-          afterIndex += 1;
-        } else {
-          if (!bytesEqual(before.value, after.value)) {
-            yield {
-              after: await resolve(after.value),
-              before: await resolve(before.value),
-              key: copyBytes(before.key),
-              tag: "modified",
-            };
-          }
-          beforeIndex += 1;
-          afterIndex += 1;
-        }
+        yield deleted({
+          ...before,
+          value: await readValue(before.value, read),
+        });
+      } else if (before && after && !bytesEqual(before.value, after.value)) {
+        yield {
+          after: await readValue(after.value, read),
+          before: await readValue(before.value, read),
+          key: copyBytes(before.key),
+          tag: "modified",
+        };
       }
     }
   }
@@ -407,15 +415,17 @@ class StorageEngine implements Storage {
     const treeHashes = await collectTreeHashes(
       record.root,
       (hash) => this.#readTreeBlock(hash),
-      this.#persistence.experimentalPayloads
-        ? async (entry) => {
-            const hash = payloadHash(entry.value);
-            if (hash && !reachable.has(bytesToHex(hash))) {
-              decodePayload(await this.#readTreeBlock(hash));
-              reachable.set(bytesToHex(hash), hash);
-            }
-          }
-        : undefined,
+      (entry) => {
+        const hash = payloadHash(entry.value);
+        if (!hash) return;
+        const id = bytesToHex(hash);
+        if (reachable.has(id)) return;
+        return this.#readTreeBlock(hash).then((block) => {
+          decodePayload(block);
+          reachable.set(id, hash);
+        });
+      },
+      reachable,
     );
     for (const hash of treeHashes) reachable.set(bytesToHex(hash), hash);
   }
@@ -481,15 +491,12 @@ class EngineSnapshot implements Snapshot {
   readonly #root: Hash;
   #read: ((h: Hash) => Promise<Bytes>) | undefined;
   #release: (() => void) | undefined;
-  readonly #experimentalPayloads: boolean;
   constructor(
     revision: RevisionId,
     root: Hash,
     read: (h: Hash) => Promise<Bytes>,
     release: () => void,
-    experimentalPayloads: boolean,
   ) {
-    this.#experimentalPayloads = experimentalPayloads;
     this.#read = read;
     this.#release = release;
     this.revision = copyBytes(revision);
@@ -511,9 +518,7 @@ class EngineSnapshot implements Snapshot {
   };
   async get(key: Key): Promise<Value | undefined> {
     const value = await treeGet(this.#root, requireBytes(key), this.#block);
-    return value === undefined || !this.#experimentalPayloads
-      ? value
-      : this.readValue(value);
+    return value === undefined ? undefined : this.readValue(value);
   }
 
   async has(key: Key): Promise<boolean> {
@@ -521,13 +526,14 @@ class EngineSnapshot implements Snapshot {
   }
 
   readValue(value: Value): Promise<Value> {
-    return readValue(value, this.#experimentalPayloads, this.#block);
+    return readValue(value, this.#block);
   }
 
   scan(options?: ScanOptions): AsyncIterable<Entry> {
     this.assertOpen();
     const n = normalizeScanOptions(options);
-    return iterateEntries(this, () =>
+    return iterateEntries(
+      this,
       scanTree(this.#root, this.#block, n.range, n.reverse, n.limit),
     );
   }
@@ -535,10 +541,10 @@ class EngineSnapshot implements Snapshot {
 
 async function* iterateEntries(
   engine: EngineSnapshot,
-  entries: () => Promise<readonly Entry[]>,
+  entries: AsyncIterable<Entry>,
 ): AsyncIterable<Entry> {
   engine.assertOpen();
-  for (const entry of await entries()) {
+  for await (const entry of entries) {
     engine.assertOpen();
     yield {
       key: copyBytes(entry.key),
@@ -547,12 +553,34 @@ async function* iterateEntries(
   }
 }
 
+async function readViewBlock(
+  view: SnapshotView,
+  hash: Hash,
+): Promise<Bytes | undefined> {
+  const data = await view.read(hash);
+  if (data && !bytesEqual(hashBlock(data), hash)) {
+    throw new StorageException({ tag: "corruption" }, "block hash mismatch");
+  }
+  return data;
+}
+
+async function requireViewBlock(
+  view: SnapshotView,
+  hash: Hash,
+): Promise<Bytes> {
+  const data = await readViewBlock(view, hash);
+  if (!data)
+    throw new StorageException(
+      { tag: "corruption" },
+      "referenced block is missing",
+    );
+  return data;
+}
+
 async function readValue(
   value: Value,
-  experimental: boolean,
   read: (h: Hash) => Promise<Bytes>,
 ): Promise<Value> {
-  if (!experimental) return copyBytes(value);
   const hash = payloadHash(value);
   return copyBytes(hash ? decodePayload(await read(hash)) : value.subarray(1));
 }

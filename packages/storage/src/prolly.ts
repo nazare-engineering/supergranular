@@ -148,6 +148,19 @@ export async function mutateTree(
   let depth: number | undefined;
   for (const child of rootNode.children) depth = await index(child, depth);
 
+  const result = await rechunkLeaves(oldLeaves, edits, read, true);
+  if (!result) throw new StorageException({ tag: "corruption" });
+  return finishTree(result.leaves, result.blocks, existingInternals);
+}
+
+async function rechunkLeaves(
+  oldLeaves: readonly ChildReference[],
+  edits: readonly Mutation[],
+  read: ReadBlock,
+  allowPartial: boolean,
+): Promise<
+  { leaves: ChildReference[]; blocks: Map<string, Block> } | undefined
+> {
   const oldHashes = new Set(oldLeaves.map((leaf) => hex(leaf.hash)));
   const leaves: ChildReference[] = [];
   const blocks = new Map<string, Block>();
@@ -193,8 +206,9 @@ export async function mutateTree(
         flush();
     });
   }
+  if (pending.length && !allowPartial) return;
   flush();
-  return finishTree(leaves, blocks, existingInternals);
+  return { leaves, blocks };
 }
 
 async function rewritePartition(
@@ -240,6 +254,7 @@ async function rewritePartition(
   }
 
   const children = [...node.children];
+  const blockStart = blocks.length;
   let position = 0;
   let changed = false;
   for (const [i, child] of node.children.entries()) {
@@ -250,15 +265,41 @@ async function rewritePartition(
       position++;
     }
     if (start === position) continue;
+    const data = await read(child.hash);
+    const childNode = decodeTreeNode(data);
     const next = await rewritePartition(
       child.hash,
-      decodeTreeNode(await read(child.hash)),
+      childNode,
       edits.slice(start, position),
       lastPartition && i === children.length - 1,
       read,
       blocks,
     );
-    if (!next) return;
+    if (!next) {
+      if (childNode.tag !== "leaf") return;
+      const end = node.children.at(-1);
+      if (!end || edits.some((edit) => compareBytes(edit.key, end.maxKey) > 0))
+        return;
+      const result = await rechunkLeaves(
+        node.children,
+        edits,
+        (h) => (bytesEqual(h, child.hash) ? Promise.resolve(data) : read(h)),
+        lastPartition,
+      );
+      const last = result?.leaves.at(-1);
+      if (
+        !result ||
+        !last ||
+        !bytesEqual(last.maxKey, end.maxKey) ||
+        result.leaves.length < 2 ||
+        !isSingleChunk(result.leaves, lastPartition)
+      )
+        return;
+      const block = makeBlock(encodeInternal(result.leaves));
+      blocks.length = blockStart;
+      blocks.push(...result.blocks.values(), block);
+      return block.hash;
+    }
     if (!bytesEqual(next, child.hash)) {
       changed = true;
       children[i] = { ...child, hash: next };
@@ -270,6 +311,22 @@ async function rewritePartition(
   const block = makeBlock(encodeInternal(children));
   blocks.push(block);
   return block.hash;
+}
+
+function isSingleChunk(
+  children: readonly ChildReference[],
+  lastPartition: boolean,
+): boolean {
+  return children.every(({ maxKey }, i) => {
+    const boundary = isBoundary(
+      i + 1,
+      INTERNAL_MINIMUM,
+      INTERNAL_MAXIMUM,
+      INTERNAL_MASK,
+      maxKey,
+    );
+    return i === children.length - 1 ? lastPartition || boundary : !boundary;
+  });
 }
 
 function mergeLeaf(
@@ -361,24 +418,27 @@ export async function replaceValue(
   return { root: block.hash, blocks: [...sub.blocks, block] };
 }
 
-export async function scanTree(
+export async function* scanTree(
   root: Hash,
   read: ReadBlock,
   range?: KeyRange,
   reverse = false,
   limit = Infinity,
-): Promise<Entry[]> {
-  const result: Entry[] = [];
-  async function walk(h: Hash): Promise<void> {
+): AsyncGenerator<Entry> {
+  if (limit <= 0) return;
+  let remaining = limit;
+  async function* walk(h: Hash): AsyncGenerator<Entry> {
     const node = decodeTreeNode(await read(h));
     if (node.tag === "leaf") {
-      const entries = reverse ? [...node.entries].reverse() : node.entries;
-      for (const e of entries) {
-        if (isInRange(e.key, range)) result.push(e);
-        if (result.length >= limit) break;
+      for (let j = 0; j < node.entries.length; j++) {
+        const e = node.entries[reverse ? node.entries.length - j - 1 : j];
+        if (!e || !isInRange(e.key, range)) continue;
+        remaining--;
+        yield e;
+        if (remaining === 0) return;
       }
     } else {
-      for (let j = 0; j < node.children.length && result.length < limit; j++) {
+      for (let j = 0; j < node.children.length && remaining > 0; j++) {
         const i = reverse ? node.children.length - j - 1 : j;
         const c = node.children[i];
         if (!c) continue;
@@ -393,25 +453,25 @@ export async function scanTree(
           const order = compareBytes(c.maxKey, range.lower.key);
           if (order < 0 || (order === 0 && !range.lower.inclusive)) continue;
         }
-        await walk(c.hash);
+        yield* walk(c.hash);
       }
     }
   }
-  if (limit > 0) await walk(root);
-  return result;
+  yield* walk(root);
 }
 
 // Aligned partitions can be compared independently. For a split/merge,
 // compare the complete mismatching partition so no change is dropped.
-export async function diffInputs(
+export async function* diffInputs(
   a: Hash,
   b: Hash,
   read: ReadBlock,
   range?: KeyRange,
-): Promise<[Entry[], Entry[]]> {
-  const left: Entry[] = [],
-    right: Entry[] = [];
-  async function walk(x: Hash, y: Hash): Promise<void> {
+): AsyncGenerator<readonly [Entry | undefined, Entry | undefined]> {
+  async function* walk(
+    x: Hash,
+    y: Hash,
+  ): AsyncGenerator<readonly [Entry | undefined, Entry | undefined]> {
     if (bytesEqual(x, y)) return;
     const l = decodeTreeNode(await read(x)),
       r = decodeTreeNode(await read(y));
@@ -425,40 +485,59 @@ export async function diffInputs(
     ) {
       for (const [i, c] of l.children.entries()) {
         const d = r.children[i];
-        if (d) await walk(c.hash, d.hash);
+        if (d) yield* walk(c.hash, d.hash);
       }
       return;
     }
-    for (const [node, h, out] of [
-      [l, x, left],
-      [r, y, right],
-    ] as const) {
-      const entries =
-        node.tag === "leaf" ? node.entries : await treeEntries(h, read, range);
-      for (const e of entries) if (isInRange(e.key, range)) out.push(e);
+    const scans = [scanTree(x, read, range), scanTree(y, read, range)] as const;
+    try {
+      let left = await scans[0].next();
+      let right = await scans[1].next();
+      while (!left.done || !right.done) {
+        if (left.done) {
+          yield [undefined, right.value];
+          right = await scans[1].next();
+        } else if (right.done) {
+          yield [left.value, undefined];
+          left = await scans[0].next();
+        } else {
+          const order = compareBytes(left.value.key, right.value.key);
+          if (order <= 0) {
+            yield [left.value, order === 0 ? right.value : undefined];
+            left = await scans[0].next();
+          } else yield [undefined, right.value];
+          if (order >= 0) right = await scans[1].next();
+        }
+      }
+    } finally {
+      await scans[0].return(undefined);
+      await scans[1].return(undefined);
     }
   }
-  await walk(a, b);
-  return [left, right];
+  yield* walk(a, b);
 }
 
 export async function collectTreeHashes(
   root: Hash,
   readBlock: ReadBlock,
-  onEntry?: (entry: Entry) => Promise<void>,
+  onEntry?: (entry: Entry) => Promise<void> | undefined,
+  reachable?: ReadonlyMap<string, Hash>,
 ): Promise<Hash[]> {
   const result: Hash[] = [];
   const seen = new Set<string>();
   const visitHash = async (hash: Hash): Promise<void> => {
     const id = hex(hash);
-    if (seen.has(id)) return;
+    if (seen.has(id) || reachable?.has(id)) return;
     seen.add(id);
     result.push(copyBytes(hash));
     const node = decodeTreeNode(await readBlock(hash));
     if (node.tag === "internal") {
       for (const child of node.children) await visitHash(child.hash);
     } else if (onEntry) {
-      for (const entry of node.entries) await onEntry(entry);
+      for (const entry of node.entries) {
+        const pending = onEntry(entry);
+        if (pending) await pending;
+      }
     }
   };
   await visitHash(root);

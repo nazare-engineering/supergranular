@@ -1,8 +1,8 @@
 import { compareBytes } from "./bytes.js";
 import { StorageException } from "./errors.js";
+import { BLOCK_MAGIC as MAGIC } from "./format.js";
 import type { Bytes, Entry, Hash, RevisionId } from "./types.js";
 
-const MAGIC = Uint8Array.of(0x4b, 0x42, 0x53, 0x01);
 const LEAF = 1;
 const INTERNAL = 2;
 const REVISION = 3;

@@ -1,23 +1,22 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { bytesEqual, bytesToHex, copyBytes } from "./bytes.js";
 import { StorageException } from "./errors.js";
+import { FORMAT_VERSION } from "./format.js";
 import type {
   GarbageCollectingPersistence,
   Publication,
   RootReference,
+  SnapshotView,
 } from "./persistence.js";
 import type { Bytes, Hash } from "./types.js";
 
-const FORMAT_VERSION = Uint8Array.of(1);
-const EXPERIMENTAL_FORMAT = Uint8Array.of(255, 1);
+const FORMAT_MARKER = Uint8Array.of(FORMAT_VERSION);
 
 export interface SqlitePersistenceOptions {
   readonly path: string;
-  readonly experimentalPayloads?: boolean;
 }
 
 export class SqlitePersistence implements GarbageCollectingPersistence {
-  readonly experimentalPayloads: boolean;
   readonly #database!: DatabaseSync;
   readonly #selectRoot!: StatementSync;
   readonly #selectBlock!: StatementSync;
@@ -26,7 +25,6 @@ export class SqlitePersistence implements GarbageCollectingPersistence {
   #closed = false;
 
   constructor(options: SqlitePersistenceOptions) {
-    this.experimentalPayloads = options.experimentalPayloads === true;
     try {
       this.#database = new DatabaseSync(options.path);
       this.#database.exec("PRAGMA journal_mode = WAL");
@@ -56,7 +54,7 @@ export class SqlitePersistence implements GarbageCollectingPersistence {
         "SELECT data FROM blocks WHERE hash = ?",
       );
       this.#insertBlock = this.#database.prepare(
-        "INSERT INTO blocks(hash, data) VALUES (?, ?)",
+        "INSERT INTO blocks(hash, data) VALUES (?, ?) ON CONFLICT(hash) DO NOTHING",
       );
       this.#setRoot = this.#database.prepare(
         "INSERT INTO roots(name, hash) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET hash = excluded.hash",
@@ -67,7 +65,7 @@ export class SqlitePersistence implements GarbageCollectingPersistence {
     }
   }
 
-  openView() {
+  openView(): SnapshotView {
     this.#assertOpen();
     const path = this.#database.location();
     let reader: DatabaseSync | undefined;
@@ -144,16 +142,14 @@ export class SqlitePersistence implements GarbageCollectingPersistence {
       }
 
       for (const block of publication.blocks) {
+        if (this.#insertBlock.run(block.hash, block.data).changes !== 0)
+          continue;
         const row = this.#selectBlock.get(block.hash);
-        if (row?.data !== undefined) {
-          if (!bytesEqual(asBytes(row.data), block.data)) {
-            throw new StorageException(
-              { tag: "corruption" },
-              "hash collision or inconsistent block",
-            );
-          }
-        } else {
-          this.#insertBlock.run(block.hash, block.data);
+        if (!row || !bytesEqual(asBytes(row.data), block.data)) {
+          throw new StorageException(
+            { tag: "corruption" },
+            "hash collision or inconsistent block",
+          );
         }
       }
 
@@ -244,9 +240,6 @@ export class SqlitePersistence implements GarbageCollectingPersistence {
   }
 
   #validateFormat(): void {
-    const format = this.experimentalPayloads
-      ? EXPERIMENTAL_FORMAT
-      : FORMAT_VERSION;
     const statement = this.#database.prepare(
       "SELECT value FROM storage_metadata WHERE key = 'format-version'",
     );
@@ -256,10 +249,10 @@ export class SqlitePersistence implements GarbageCollectingPersistence {
         .prepare(
           "INSERT INTO storage_metadata(key, value) VALUES ('format-version', ?)",
         )
-        .run(format);
+        .run(FORMAT_MARKER);
       return;
     }
-    if (!bytesEqual(asBytes(row.value), format)) {
+    if (!bytesEqual(asBytes(row.value), FORMAT_MARKER)) {
       throw new StorageException({ tag: "unsupported-format" });
     }
   }

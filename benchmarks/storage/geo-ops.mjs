@@ -10,12 +10,19 @@ import {
   prefixRange,
 } from "../../packages/storage/dist/index.js";
 import { SqlitePersistence } from "../../packages/storage/dist/persistence-sqlite.js";
+import { replayRawSqlite } from "./raw-sqlite.mjs";
 
 const runs = Number(process.argv[2] ?? 3);
 assert.ok(
   Number.isSafeInteger(runs) && runs > 0,
   "Run count must be a positive integer",
 );
+const seedKeys = Number(process.argv[3] ?? 50261);
+assert.ok(
+  Number.isSafeInteger(seedKeys) && seedKeys >= 25006,
+  "Seed needs at least 25,006 keys",
+);
+const compareRaw = process.argv.includes("--raw");
 const sizes = [332753, 463470, 741735, 4059142];
 const put = (key, value) => ({ tag: "put", key: encodeKey(key), value });
 const value = (size, tag) => new Uint8Array(size).fill(tag);
@@ -23,6 +30,7 @@ const samples = new Map();
 
 class MeasuredSqlite extends SqlitePersistence {
   metrics;
+  trace = [];
 
   async readBlocks(hashes) {
     const start = performance.now();
@@ -35,9 +43,33 @@ class MeasuredSqlite extends SqlitePersistence {
     return result;
   }
 
+  openView() {
+    const view = super.openView();
+    return {
+      ...view,
+      read: (hash) => {
+        const start = performance.now();
+        const result = view.read(hash);
+        if (this.metrics) {
+          this.metrics.readMs += performance.now() - start;
+          this.metrics.reads++;
+          this.metrics.readBytes += result?.length ?? 0;
+          if (compareRaw) this.metrics.hashes.push(hash);
+        }
+        return result;
+      },
+    };
+  }
+
   async publish(publication) {
     const start = performance.now();
     const result = await super.publish(publication);
+    if (compareRaw && result)
+      this.trace.push({
+        publication,
+        reads: this.metrics?.hashes ?? [],
+        metrics: this.metrics,
+      });
     if (this.metrics) {
       this.metrics.publishMs += performance.now() - start;
       this.metrics.publishBlocks += publication.blocks.length;
@@ -48,13 +80,13 @@ class MeasuredSqlite extends SqlitePersistence {
   }
 }
 
-async function run(experimentalPayloads) {
+async function run() {
   const dir = await mkdtemp(join(tmpdir(), "kbs-geo-"));
   const path = join(dir, "bench.db");
   let storage;
   let persistence;
   try {
-    persistence = new MeasuredSqlite({ path, experimentalPayloads });
+    persistence = new MeasuredSqlite({ path });
     storage = await createStorageEngine(persistence);
     const tiny = value(96, 1);
     async function commit(label, mutations) {
@@ -66,6 +98,7 @@ async function run(experimentalPayloads) {
         publishMs: 0,
         publishBlocks: 0,
         publishBytes: 0,
+        hashes: [],
       };
       persistence.metrics = m;
       const start = performance.now();
@@ -73,14 +106,14 @@ async function run(experimentalPayloads) {
       const totalMs = performance.now() - start;
       persistence.metrics = undefined;
       assert.equal(result.tag, "committed");
-      const key = `${experimentalPayloads ? "external" : "inline"} · ${label}`;
-      const list = samples.get(key) ?? [];
-      list.push({ ...m, totalMs, engineMs: totalMs - m.readMs - m.publishMs });
-      samples.set(key, list);
+      const list = samples.get(label) ?? [];
+      Object.assign(m, { totalMs, engineMs: totalMs - m.readMs - m.publishMs });
+      list.push(m);
+      samples.set(label, list);
       return result.revision;
     }
-    const base = await commit("Seed 50,261 keys", [
-      ...Array.from({ length: 50257 }, (_, i) =>
+    const base = await commit(`Seed ${seedKeys} keys`, [
+      ...Array.from({ length: seedKeys - sizes.length }, (_, i) =>
         put(`small/${String(i).padStart(6, "0")}`, tiny),
       ),
       ...sizes.map((n, i) => put(`payload/${i}`, value(n, i))),
@@ -95,11 +128,14 @@ async function run(experimentalPayloads) {
       put("small/025001b", tiny),
     ]);
     await storage.close();
-    storage = experimentalPayloads
-      ? await createStorageEngine(
-          new SqlitePersistence({ path, experimentalPayloads }),
-        )
-      : await openStorage({ path });
+    if (compareRaw) {
+      const timings = replayRawSqlite(join(dir, "raw.db"), persistence.trace);
+      for (const [index, { metrics }] of persistence.trace.entries()) {
+        if (metrics) Object.assign(metrics, timings[index]);
+      }
+      persistence.trace.length = 0;
+    }
+    storage = await openStorage({ path });
     for (const revision of [base, latest, undefined]) {
       const snap = await storage.snapshot(revision);
       try {
@@ -138,25 +174,20 @@ function median(values) {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-const mode = process.argv[3] ?? "inline";
-assert.ok(
-  ["inline", "external", "compare"].includes(mode),
-  "Mode: inline, external, or compare",
-);
-for (let i = 0; i < runs; i++) {
-  if (mode === "compare") {
-    await run(i % 2 === 1);
-    await run(i % 2 === 0);
-  } else await run(mode === "external");
-}
+for (let i = 0; i < runs; i++) await run();
 console.log(
-  `${runs} fresh file-backed SQLite runs per mode. Historical and current payloads verified after reopen.`,
+  `${runs} fresh format v2, file-backed SQLite runs. Historical and current payloads verified after reopen.`,
 );
 for (const [label, rows] of samples) {
   const totals = rows.map((r) => r.totalMs);
   const format = (field) => median(rows.map((r) => r[field])).toFixed(1);
+  const ordered = [...totals].sort((a, b) => a - b);
+  const p95 =
+    rows.length >= 20
+      ? `; p95 ${ordered[Math.ceil(rows.length * 0.95) - 1].toFixed(1)} ms`
+      : "";
   console.log(
-    `${label}: ${format("totalMs")} ms median (${Math.min(...totals).toFixed(1)}–${Math.max(...totals).toFixed(1)})`,
+    `${label}: ${format("totalMs")} ms median (${ordered[0].toFixed(1)}–${ordered.at(-1).toFixed(1)})${p95}`,
   );
   console.log(
     `  Block reads ${format("readMs")} ms; engine + other ${format("engineMs")} ms; publish ${format("publishMs")} ms (phase medians)`,
@@ -164,4 +195,14 @@ for (const [label, rows] of samples) {
   console.log(
     `  Blocks read: ${format("reads")} (${format("readBytes")} bytes); submitted: ${format("publishBlocks")} (${format("publishBytes")} bytes before deduplication)`,
   );
+  if (compareRaw) {
+    const raw = rows.map((r) => r.rawTotalMs).sort((a, b) => a - b);
+    const tail =
+      raw.length >= 20
+        ? `; p95 ${raw[Math.ceil(raw.length * 0.95) - 1].toFixed(1)} ms`
+        : "";
+    console.log(
+      `  Raw SQLite ${format("rawTotalMs")} ms median${tail}; read view ${format("rawReadMs")} ms, write statements ${format("rawWriteMs")} ms, COMMIT ${format("rawCommitMs")} ms (phase medians)`,
+    );
+  }
 }

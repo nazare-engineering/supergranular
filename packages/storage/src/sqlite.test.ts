@@ -152,7 +152,7 @@ test("SQLite rejects unsupported storage formats", async () => {
       .prepare(
         "UPDATE storage_metadata SET value = ? WHERE key = 'format-version'",
       )
-      .run(Uint8Array.of(2));
+      .run(Uint8Array.of(1));
     database.close();
 
     await assert.rejects(

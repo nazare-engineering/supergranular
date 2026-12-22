@@ -1,11 +1,12 @@
 import { StorageException } from "./errors.js";
+import { BLOCK_MAGIC } from "./format.js";
 import { hashBlock } from "./hash.js";
 import type { Block } from "./persistence.js";
 import type { Bytes, Hash, Value } from "./types.js";
 
 const THRESHOLD = 64 * 1024;
 // A distinct block type prevents payloads from aliasing revision/tree blocks.
-const HEADER = Uint8Array.of(0x4b, 0x42, 0x53, 0x01, 0x04);
+const HEADER = Uint8Array.of(...BLOCK_MAGIC, 4);
 
 export function encodePayload(value: Value): { value: Value; block?: Block } {
   if (value.length < THRESHOLD) {
@@ -26,10 +27,7 @@ export function encodePayload(value: Value): { value: Value; block?: Block } {
 export function payloadHash(value: Value): Hash | undefined {
   if (value[0] === 0 && value.length <= THRESHOLD) return undefined;
   if (value[0] === 1 && value.length === 33) return value.subarray(1);
-  throw new StorageException(
-    { tag: "corruption" },
-    "invalid experimental value reference",
-  );
+  throw new StorageException({ tag: "corruption" }, "invalid value reference");
 }
 
 export function decodePayload(data: Bytes): Value {
@@ -37,10 +35,7 @@ export function decodePayload(data: Bytes): Value {
     data.length < HEADER.length + THRESHOLD ||
     !HEADER.every((byte, i) => data[i] === byte)
   ) {
-    throw new StorageException(
-      { tag: "corruption" },
-      "invalid experimental payload block",
-    );
+    throw new StorageException({ tag: "corruption" }, "invalid payload block");
   }
   return data.subarray(HEADER.length);
 }

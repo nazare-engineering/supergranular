@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
+import { FORMAT_VERSION } from "./format.js";
 import type { Bytes, Hash } from "./types.js";
 
-const DOMAIN = new TextEncoder().encode("KBS/storage/block/v1\0");
+const DOMAIN = new TextEncoder().encode(
+  `KBS/storage/block/v${FORMAT_VERSION}\0`,
+);
 
 export function hashBlock(data: Bytes): Hash {
   const hash = createHash("sha256");

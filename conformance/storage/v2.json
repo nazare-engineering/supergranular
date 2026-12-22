@@ -1,0 +1,28 @@
+{
+  "format": "kbs-storage-v2",
+  "hash": "sha256",
+  "hashDomainHex": "4b42532f73746f726167652f626c6f636b2f763200",
+  "vectors": {
+    "emptyLeaf": {
+      "data": "4b4253020100000000",
+      "hash": "a70cf35bd8552a5e09d094d652ebe41c65a40f122ce998321c473dbd9ba172ab"
+    },
+    "singleEntryLeaf": {
+      "data": "4b42530201000000010000000161000000020062",
+      "hash": "5c0300a9bd70d3fdff84e0dc606ab491ef9ab6f947cebde60a9fd2d8b6109bc1"
+    },
+    "singleChildInternal": {
+      "data": "4b425302020000000100000001615c0300a9bd70d3fdff84e0dc606ab491ef9ab6f947cebde60a9fd2d8b6109bc1",
+      "hash": "573f1aab4ea9a6a66919ddc589ac2ac76d45cca8f6e17bf9c90d47952007a024"
+    },
+    "genesisRevision": {
+      "data": "4b4253020300a70cf35bd8552a5e09d094d652ebe41c65a40f122ce998321c473dbd9ba172ab00000000000000000000000000000000ffffffff",
+      "hash": "fab038f0aef7723bebfad9b90325f25b03156fc2c5f5df85af09611cbd8965f5"
+    },
+    "payload": {
+      "repeatByte": 165,
+      "length": 65536,
+      "hash": "2fff558174d7261476281c7cd16b438dac0a7d1c85a426f687972179413f485f"
+    }
+  }
+}

@@ -177,7 +177,7 @@ const hosts = {
       run: (query, a, b) => prepare(query).run(a, b).changes,
       get(query, a) {
         const row = prepare(query).get(a);
-        return row && (row.data ?? row.hash);
+        return row && (row.data ?? row.hash ?? row.value);
       },
     };
     const host = wasm(sql, (body) => {
@@ -226,7 +226,10 @@ const hosts = {
             table(query).set(hex(a), b);
             return 1;
           },
-          get: (query, a) => table(query).get(hex(a)),
+          get: (query, a) =>
+            query.includes("storage_metadata")
+              ? Uint8Array.of(2) // The format version.
+              : table(query).get(hex(a)),
         },
         (body) => body(),
       ),

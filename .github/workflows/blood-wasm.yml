@@ -64,4 +64,5 @@ jobs:
         working-directory: blood/sqlite-spike/worker
         run: pnpm install --frozen-lockfile && pnpm test
       - name: Compare speeds
+        shell: bash # Fails if the benchmark does, not only if `tee` does.
         run: node blood/sqlite-spike/benchmark.mjs | tee -a "$GITHUB_STEP_SUMMARY"

@@ -94,8 +94,9 @@ test "garbage collection keeps what open snapshots read" {
         let new = store.commit(old, [Mutation.put("a", "new")], .None)?
         // Two snapshots of one revision, so that closing one must not release the other.
         let one = store.snapshot(old)?
-        let two = store.snapshot(old)?
+        let other = try store.snapshot(old)
         Snapshot.close(move one)
+        let two = other?
         let kept = try store.collect_garbage(1, [])
         let value = try two.get("a")
         Snapshot.close(move two)

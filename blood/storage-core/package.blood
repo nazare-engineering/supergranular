@@ -1,0 +1,6 @@
+Package {
+    name: "kbs_core"
+    toolchain: "0.0.22"
+    caps: []
+    ffi: Ffi { symbols: ["kbs_*"] }
+}

@@ -8,6 +8,7 @@
     "clean": "tsc --build --clean",
     "dev": "tsc --build --watch --preserveWatchOutput",
     "test": "pnpm --recursive --if-present test",
+    "test:wasm": "node --test blood/storage-core/conformance.test.mjs",
     "typecheck": "tsc --build --pretty false"
   },
   "devDependencies": {

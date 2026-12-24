@@ -1,0 +1,26 @@
+namespace kbs_core
+
+// Expected bytes come from conformance/storage/v2.json.
+
+test "the empty leaf matches its portable vector" {
+    let leaf: [u8; 9] = [0u8; 9]
+    assert encode_leaf(b"", mut leaf) == OK
+    assert std.bytes.eq(leaf, b"KBS\x02\x01\x00\x00\x00\x00")
+
+    let hash: [u8; 32] = [0u8; 32]
+    assert hash_block(leaf, mut hash) == OK
+    assert std.bytes.eq(hash, b"\xa7\x0c\xf3\x5b\xd8\x55\x2a\x5e\x09\xd0\x94\xd6\x52\xeb\xe4\x1c\x65\xa4\x0f\x12\x2c\xe9\x98\x32\x1c\x47\x3d\xbd\x9b\xa1\x72\xab")
+}
+
+test "bad framing, key order and output sizes are refused" {
+    let out: [u8; 9] = [0u8; 9]
+    assert encode_leaf(b"\x00", mut out) == BAD_OUTPUT_LENGTH
+    assert hash_block(b"", mut out) == BAD_OUTPUT_LENGTH
+
+    let short: [u8; 10] = [0u8; 10]
+    assert encode_leaf(b"\x00", mut short) == MALFORMED_ENTRIES
+
+    // Key "a" twice, both with empty values.
+    let twice: [u8; 27] = [0u8; 27]
+    assert encode_leaf(b"\x00\x00\x00\x01a\x00\x00\x00\x00\x00\x00\x00\x01a\x00\x00\x00\x00", mut twice) == KEYS_NOT_ORDERED
+}

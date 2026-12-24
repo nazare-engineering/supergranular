@@ -1,0 +1,12 @@
+{
+  "name": "KBS with Blood",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "24.13.0",
+      "pnpmVersion": "12.18.0"
+    }
+  },
+  "hostRequirements": { "cpus": 4, "memory": "8gb" },
+  "postCreateCommand": "scripts/blood/setup-linux.sh && pnpm install --frozen-lockfile && pnpm build"
+}

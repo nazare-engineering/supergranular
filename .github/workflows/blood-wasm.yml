@@ -1,0 +1,31 @@
+name: Blood Wasm spike
+on:
+  push:
+    paths:
+      - .github/workflows/blood-wasm.yml
+      - blood/**
+      - conformance/storage/**
+      - packages/storage/src/**
+      - scripts/blood/**
+permissions:
+  contents: read
+jobs:
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.13.0'
+      - run: scripts/blood/setup-linux.sh
+      - run: scripts/blood/build-wasm.sh
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm test:wasm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kbs-core-wasm
+          path: blood/storage-core/dist/kbs-core.wasm
+          if-no-files-found: error

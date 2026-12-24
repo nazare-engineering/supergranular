@@ -2,8 +2,14 @@
 
 Tests whether one Blood storage package can run both as a native program and inside a Durable
 Object. It has the whole `@kbs/storage` engine: blocks, trees, revisions, commits, history, diffs,
-snapshots and garbage collection. Files and revision ids are the same as TypeScript's, so both can use
-one file. `packages/storage` still uses its TypeScript engine.
+snapshots and garbage collection. Files and revision ids are the same as TypeScript's.
+`packages/storage` still uses its TypeScript engine.
+
+> **Warning:** don't open a file with the native program while anything that uses real SQLite has it
+> open, such as Node, the TypeScript engine or `sqlite3`. A bug in `bsqlite` 0.0.22 can then lose a saved
+> commit, even if the native program only reads, and `PRAGMA integrity_check` still says `ok`. See
+> [anomalyco/blood#4048](https://github.com/anomalyco/blood/issues/4048). Using the file one after the
+> other is fine. TypeScript and the Wasm build can share a file, because both use real SQLite.
 
 | Path | What it is |
 |---|---|
@@ -36,8 +42,9 @@ and rolls back its own transactions, because Durable Objects don't allow `BEGIN`
   in-memory database have only one connection, so garbage collection keeps the trees that open snapshots
   read. The native program has no snapshots that last between commands.
 
-`bsqlite` 0.0.22 reads a whole table for each `DELETE` or `UPDATE` that names a row by a `BLOB` key, so
-garbage collection deletes blocks in batches.
+`bsqlite` 0.0.22 reads a whole table for each `DELETE` or `UPDATE` that names a row by a `BLOB` key
+([anomalyco/blood#3814](https://github.com/anomalyco/blood/issues/3814)), so garbage collection deletes
+blocks in batches.
 
 ## Build and test
 

@@ -13,7 +13,10 @@ Storage is the first one → a versioned key-value store written in Blood.
 [![npm](https://img.shields.io/npm/v/%40supergranular%2Fstorage/alpha)](https://www.npmjs.com/package/@supergranular/storage)
 
 Storage is a key-value store that keeps its history. Every commit makes a new revision, and you can read any
-old one or see what changed between two. The data lives in SQLite.
+old one or see what changed between two.
+
+Immutable revisions, structural sharing via Prolly Trees, SQLite persistence. Runs in Node.js and Cloudflare
+Durable Objects via WebAssembly, or natively from Blood.
 
 ### Why
 
@@ -32,6 +35,19 @@ Here that's part of the store:
 
 If you only need the latest state, use plain SQLite. It's simpler and faster.
 
+### How it works
+
+- **Prolly Trees.** Each revision is a tree of sorted keys, cut into blocks. The content decides where to cut, so
+  the same data always gives the same tree, whatever order it was written in.
+- **Structural sharing.** Blocks are named by their SHA-256 hash and never change. A commit writes only the blocks
+  that differ, and the rest are shared with older revisions. Comparing two revisions skips the blocks they share.
+- **SQLite persistence.** Blocks are rows in a SQLite database. Each commit is one transaction, so it's saved
+  completely or not at all.
+- **One engine.** It's written in Blood and reaches SQLite through three small functions, so the same code runs as
+  WebAssembly on the host's SQLite and as a native program.
+
+The [specs](specs/storage) describe the algorithms and the file format.
+
 ### Install
 
 | Use it from | Package | Docs |
@@ -39,7 +55,7 @@ If you only need the latest state, use plain SQLite. It's simpler and faster.
 | Node.js and Cloudflare Durable Objects | [`@supergranular/storage` on npm](https://www.npmjs.com/package/@supergranular/storage) | [README](packages/storage/README.md) |
 | [Blood](https://blood-lang.org) | `supergranular.storage`, installed from this repo | [README](blood/storage/README.md) |
 
-Both use the same engine, written in Blood. The npm package includes it as WebAssembly, so you don't need Blood.
+The npm package includes the engine as WebAssembly, so you don't need Blood.
 
 ```sh
 npm install @supergranular/storage@alpha

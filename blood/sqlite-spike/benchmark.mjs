@@ -11,6 +11,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { cpus, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { bytesEqual } from "../../packages/storage/dist/bytes.js";
+import { hashBlock } from "../../packages/storage/dist/hash.js";
 import {
   decodePayload,
   encodePayload,
@@ -83,7 +85,12 @@ async function measure(host) {
 }
 
 /** What StorageEngine.commit does to a tree, without its revisions. */
-function typescript(read, publish) {
+function typescript(readBlock, publish) {
+  const read = async (hash) => {
+    const data = await readBlock(hash);
+    assert.ok(bytesEqual(hashBlock(data), hash));
+    return data;
+  };
   const readValue = async (encoded) => {
     const hash = payloadHash(encoded);
     return hash ? decodePayload(await read(hash)) : encoded.subarray(1);

@@ -12,15 +12,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, test } from "node:test";
+import { bytesEqual } from "../../packages/storage/dist/bytes.js";
+import { openStorage as openTypeScript } from "../../packages/storage/dist/index.js";
 import { SqlitePersistence } from "../../packages/storage/dist/persistence-sqlite.js";
+import { engineScenarios, withEngine } from "./engine-scenarios.mjs";
 import {
   createStore,
   frameBlocks,
   frameEdits,
   parseChanges,
   parseEntries,
+  parseHistory,
 } from "./host.mjs";
+import { createMemoryStorage, openDatabase, openStorage } from "./node.mjs";
 import { blockHash, patternBlock, scenarios } from "./scenarios.mjs";
+import { createStorage } from "./storage.mjs";
+import { matchesTypeScript } from "./storage-scenarios.mjs";
 import { treeScenarios } from "./tree-scenarios.mjs";
 
 const dist = new URL("./dist/", import.meta.url);
@@ -31,6 +38,8 @@ const FAILED = {
   "failed -4": "missing-block",
   "failed -5": "bad-input",
   "failed -6": "corrupt",
+  "failed -7": "revision-not-found",
+  "failed -8": "unsupported-format",
 };
 const hex = (bytes) => Buffer.from(bytes).toString("hex");
 
@@ -64,12 +73,55 @@ function nativeStore(directory) {
     assert.equal(line, "ok");
     return readFileSync(output);
   };
+  const hash = (line) =>
+    /^[0-9a-f]{64}$/.test(line) ? Buffer.from(line, "hex") : line;
   return {
+    openHead: (timestamp) => hash(run("open", db, String(timestamp))),
+    commit(expected, edits, metadata, timestamp) {
+      const input = join(directory, "edits");
+      writeFileSync(input, frameEdits(edits));
+      let metadataFile = "-";
+      if (metadata) {
+        metadataFile = join(directory, "metadata");
+        writeFileSync(metadataFile, metadata);
+      }
+      return hash(
+        run(
+          "commit",
+          db,
+          hex(expected),
+          input,
+          metadataFile,
+          String(timestamp),
+        ),
+      );
+    },
+    history(from, limit = 2 ** 32) {
+      const line = run("history", db, hex(from), String(limit), output);
+      return line === "ok" ? parseHistory(readFileSync(output)) : line;
+    },
+    collectGarbage({
+      keepLatest = 2n ** 64n - 1n,
+      retain = [],
+      pinned = [],
+    } = {}) {
+      const lists = [retain, pinned].map((x) => orEmpty(Buffer.concat(x)));
+      const line = run("gc", db, String(keepLatest), ...lists);
+      const counts = line.split(" ").map(Number);
+      if (counts.length !== 4) return line;
+      const [deletedBlocks, retainedBlocks, retainedRevisions, scannedBlocks] =
+        counts;
+      return {
+        deletedBlocks,
+        retainedBlocks,
+        retainedRevisions,
+        scannedBlocks,
+      };
+    },
     apply(name, expected, edits) {
       const input = join(directory, "edits");
       writeFileSync(input, frameEdits(edits));
-      const line = run("apply", db, name, orEmpty(expected), input);
-      return /^[0-9a-f]{64}$/.test(line) ? Buffer.from(line, "hex") : line;
+      return hash(run("apply", db, name, orEmpty(expected), input));
     },
     get: (root, key) => read("get", db, hex(root), orEmpty(key)),
     scan(root, { lower, upper, reverse = false, limit = 2 ** 32 - 1 } = {}) {
@@ -113,34 +165,17 @@ function nativeStore(directory) {
 }
 
 function wasmStore(module, path) {
-  const db = new DatabaseSync(path);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON");
-  const sql = {
-    exec: (query) => db.exec(query),
-    run: (query, a, b) => db.prepare(query).run(a, b).changes,
-    get(query, a) {
-      const row = db.prepare(query).get(a);
-      return row && Object.values(row)[0];
-    },
-  };
-  const store = createStore(module, sql, (body) => {
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      body();
-      db.exec("COMMIT");
-    } catch (error) {
-      if (db.isTransaction) db.exec("ROLLBACK");
-      throw error;
-    }
-  });
+  const { sql, transaction, close } = openDatabase(path);
+  const store = createStore(module, sql, transaction);
   store.createTables();
-  return { store, close: () => db.close() };
+  return { store: withEngine(store, transaction), close };
 }
 
 describe("native program on bsqlite", { skip: !runs(program) }, () => {
   for (const [name, scenario] of Object.entries({
     ...scenarios,
     ...treeScenarios,
+    ...engineScenarios,
   })) {
     test(name, async (t) => {
       const directory = temporaryDirectory(t);
@@ -189,11 +224,11 @@ describe("native program on bsqlite", { skip: !runs(program) }, () => {
   });
 });
 
-describe("Wasm on Node's SQLite", () => {
-  const module = new WebAssembly.Module(
-    readFileSync(new URL("kbs-sqlite.wasm", dist)),
-  );
+const module = new WebAssembly.Module(
+  readFileSync(new URL("kbs-sqlite.wasm", dist)),
+);
 
+describe("Wasm on Node's SQLite", () => {
   test("imports only the four SQL functions", () => {
     assert.deepEqual(
       WebAssembly.Module.imports(module)
@@ -211,6 +246,7 @@ describe("Wasm on Node's SQLite", () => {
   for (const [name, scenario] of Object.entries({
     ...scenarios,
     ...treeScenarios,
+    ...engineScenarios,
   })) {
     test(name, async (t) => {
       const path = join(temporaryDirectory(t), "kbs.db");
@@ -224,6 +260,69 @@ describe("Wasm on Node's SQLite", () => {
       current.close();
     });
   }
+});
+
+describe("Storage interface on the Wasm engine", () => {
+  const value = Uint8Array.of(1);
+
+  test("matches TypeScript on a file", async (t) => {
+    const path = join(temporaryDirectory(t), "kbs.db");
+    await matchesTypeScript(await openStorage({ path }));
+  });
+
+  test("matches TypeScript in memory, without a second connection", async () => {
+    await matchesTypeScript(createMemoryStorage());
+  });
+
+  test("takes turns with TypeScript on one file", async (t) => {
+    const path = join(temporaryDirectory(t), "kbs.db");
+    const stores = [
+      await openTypeScript({ path }),
+      await openStorage({ path }),
+    ];
+    let expected = await stores[0].head();
+    for (let i = 0; i < 6; i += 1) {
+      const outcome = await stores[i % 2].commit({
+        expected,
+        mutations: [{ tag: "put", key: Uint8Array.of(i), value }],
+      });
+      assert.equal(outcome.tag, "committed");
+      expected = outcome.revision;
+    }
+    for (const store of stores) {
+      assert.deepEqual(await store.head(), expected);
+      const snapshot = await store.snapshot();
+      for (let i = 0; i < 6; i += 1)
+        assert.deepEqual(await snapshot.get(Uint8Array.of(i)), value);
+      snapshot.close();
+    }
+    await stores[1].collectGarbage({ keepLatest: 2 });
+    let revisions = 0;
+    for await (const _ of stores[0].history()) revisions += 1;
+    assert.equal(revisions, 2);
+    for (const store of stores) await store.close();
+  });
+
+  test("reads a tree shared by many revisions once when collecting", async () => {
+    const database = openDatabase(":memory:");
+    let watched;
+    let reads = 0;
+    const { get } = database.sql;
+    database.sql.get = (query, a) => {
+      if (watched && bytesEqual(a, watched) && query.includes("data"))
+        reads += 1;
+      return get(query, a);
+    };
+    const storage = createStorage(module, database);
+    const commit = async (mutations) =>
+      storage.commit({ expected: await storage.head(), mutations });
+    const { revision } = await commit([{ tag: "put", key: value, value }]);
+    for (let i = 0; i < 5; i += 1) await commit([]);
+    watched = (await storage.revision(revision)).root;
+    assert.equal((await storage.collectGarbage()).retainedRevisions, 7);
+    assert.equal(reads, 1);
+    await storage.close();
+  });
 });
 
 /** False only where the Linux program can't run, such as macOS. CI must always run it. */

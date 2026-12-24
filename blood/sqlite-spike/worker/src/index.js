@@ -1,17 +1,20 @@
 import { DurableObject } from "cloudflare:workers";
 import module from "../../dist/kbs-sqlite.wasm";
+import { withEngine } from "../../engine-scenarios.mjs";
 import { createStore } from "../../host.mjs";
+import { createStorage } from "../../storage.mjs";
 
 /** One KBS store. Blood runs as Wasm inside the object and uses its built-in SQLite. */
 export class KbsStore extends DurableObject {
   #store;
+  #database;
 
   constructor(ctx, env) {
     super(ctx, env);
     const { sql } = ctx.storage;
-    this.#store = createStore(
-      module,
-      {
+    const transaction = (body) => ctx.storage.transactionSync(body);
+    this.#database = {
+      sql: {
         exec: (query) => void sql.exec(query),
         run(query, a, b) {
           sql.exec(query, a.buffer, b.buffer);
@@ -22,9 +25,35 @@ export class KbsStore extends DurableObject {
           return row && new Uint8Array(row[0]);
         },
       },
-      (body) => ctx.storage.transactionSync(body),
+      transaction,
+      close() {},
+    };
+    this.#store = withEngine(
+      createStore(module, this.#database.sql, transaction),
+      transaction,
     );
     this.#store.createTables();
+  }
+
+  /** The `Storage` interface, for code inside the object. */
+  openStorage(options) {
+    return createStorage(module, this.#database, options);
+  }
+
+  openHead(timestamp) {
+    return this.#store.openHead(timestamp);
+  }
+
+  commit(expected, edits, metadata, timestamp) {
+    return this.#store.commit(expected, edits, metadata, timestamp);
+  }
+
+  history(from, limit) {
+    return this.#store.history(from, limit);
+  }
+
+  collectGarbage(options) {
+    return this.#store.collectGarbage(options);
   }
 
   readRoot(name) {

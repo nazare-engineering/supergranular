@@ -227,7 +227,8 @@ priv fn command(args: Vec<str>) -> str needs { kbs_store.Sql, std.sys.Fs } fails
     if args[0] == "open" && args.len() == 3 {
         let timestamp = number(args[2])?
         kbs_store.Sql.exec("BEGIN IMMEDIATE")?
-        return std.enc.hex_str(finish(try kbs_store.open(timestamp))?)
+        let id = finish(try kbs_store.open(timestamp))?
+        return std.enc.hex_str(id)
     }
     if args[0] == "commit" && args.len() == 6 {
         let expected = unhex(args[2])?
@@ -236,7 +237,8 @@ priv fn command(args: Vec<str>) -> str needs { kbs_store.Sql, std.sys.Fs } fails
         if args[4] != "-" { metadata = .Some(read_file(args[4])?) }
         let timestamp = number(args[5])?
         kbs_store.Sql.exec("BEGIN IMMEDIATE")?
-        return std.enc.hex_str(finish(try kbs_store.commit(expected, edits, metadata, timestamp))?)
+        let id = finish(try kbs_store.commit(expected, edits, metadata, timestamp))?
+        return std.enc.hex_str(id)
     }
     if args[0] == "history" && args.len() == 5 {
         write_file(args[4], kbs_store.pack_history(kbs_store.history(unhex(args[2])?, number(args[3])?)?))?

@@ -1,13 +1,16 @@
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, test } from "vitest";
+import { engineScenarios } from "../../engine-scenarios.mjs";
 import { scenarios } from "../../scenarios.mjs";
+import { matchesTypeScript } from "../../storage-scenarios.mjs";
 import { treeScenarios } from "../../tree-scenarios.mjs";
 
 describe("Wasm in a Durable Object", () => {
   for (const [name, scenario] of Object.entries({
     ...scenarios,
     ...treeScenarios,
+    ...engineScenarios,
   })) {
     test(name, async () => {
       const store = env.KBS.getByName(name);
@@ -21,6 +24,12 @@ describe("Wasm in a Durable Object", () => {
       });
     });
   }
+
+  test("offers the Storage interface inside the object", async () => {
+    await runInDurableObject(env.KBS.getByName("storage"), (object) =>
+      matchesTypeScript(object.openStorage()),
+    );
+  });
 
   test("keeps its data in the object's own SQLite", async () => {
     const store = env.KBS.getByName("inspect");

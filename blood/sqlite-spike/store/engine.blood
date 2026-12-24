@@ -1,0 +1,260 @@
+/// Versioned storage: revisions, commits, history and garbage collection.
+///
+/// A port of packages/storage/src/engine.ts and of the revision format in binary.ts. The same commits
+/// at the same times give the same revision ids as TypeScript.
+///
+/// Call `open`, `commit` and `collect_garbage` inside a write transaction, and roll it back if they
+/// fail. To read a revision, pass its `root` to `get`, `scan` or `diff`.
+namespace kbs_store
+
+priv const REVISION: u8 = 3
+priv const NO_METADATA: u32 = 0xffffffff
+priv const HEAD: [u8; 4] = b"head"
+/// For `limit`, `max_bytes` and `keep_latest`.
+pub const NO_LIMIT: u64 = 0xffffffffffffffff
+
+priv const FIRST_ROOT: str = "SELECT CAST(name AS BLOB) FROM roots WHERE name >= CAST(? AS TEXT) ORDER BY name LIMIT 1"
+priv const NEXT_ROOT: str = "SELECT CAST(name AS BLOB) FROM roots WHERE name > CAST(? AS TEXT) ORDER BY name LIMIT 1"
+priv const NEXT_BLOCK: str = "SELECT hash FROM blocks WHERE hash > ? ORDER BY hash LIMIT 1"
+/// Takes the hash twice, because `Sql.run` always binds two values.
+priv const DELETE_BLOCK: str = "DELETE FROM blocks WHERE hash = ? AND hash = ?"
+
+pub struct Revision {
+    pub id: [u8; 32],
+    /// `.None` only for the first revision.
+    pub parent: Option<[u8; 32]>,
+    pub root: [u8; 32],
+    pub timestamp: u64,
+    pub sequence: u64,
+    pub metadata: Option<Vec<u8>>,
+}
+
+/// Creates the tables and an empty first revision if they don't exist, and returns the head.
+/// `timestamp` is only used for that first revision.
+pub fn open(timestamp: u64) -> [u8; 32] needs { Sql } fails { Failure } {
+    create_tables()?
+    if read_root(HEAD)? is .Some(current) {
+        return revision(current)?.id
+    }
+    let tree = empty_node(true)
+    let root = block_hash(tree)
+    insert_block(root, tree)?
+    move_head(encode_revision(.None, root, timestamp, 0, .None))?
+}
+
+/// Returns the current revision's id. The store must have been opened once.
+pub fn head() -> [u8; 32] needs { Sql } fails { Failure } {
+    let .Some(id) = read_root(HEAD)? else { fail .Corrupt }
+    to_hash(id)
+}
+
+pub fn revision(id: [u8]) -> Revision needs { Sql } fails { Failure } {
+    let .Some(found) = find_revision(id)? else { fail .RevisionNotFound }
+    found
+}
+
+/// Applies `edits` to the head and returns the new revision's id. See `apply` for their format.
+/// Fails with `Conflict` if the head isn't `expected`.
+pub fn commit(expected: [u8], edits: [u8], metadata: Option<Vec<u8>>, timestamp: u64) -> [u8; 32] needs { Sql } fails { Failure } {
+    expect_root(HEAD, expected)?
+    let current = revision(expected)?
+    let blocks: Vec<Chunk> = []
+    let parsed = parse_edits(edits, mut blocks)?
+    let root = mutate(current.root, parsed, mut blocks)?
+    for block in blocks { insert_block(block.hash, block.data)? }
+    move_head(encode_revision(.Some(current.id), root, timestamp, current.sequence + 1, metadata))?
+}
+
+/// Returns up to `limit` revisions from `from` back towards the first one. Ends early where garbage
+/// collection removed the next one.
+pub fn history(from: [u8], limit: u64) -> Vec<Revision> needs { Sql } fails { Failure } {
+    let out: Vec<Revision> = []
+    if limit == 0 { return out }
+    let first = revision(from)?
+    let next = first.parent
+    out.push(move first)
+    while out.len() < limit {
+        let .Some(id) = next else { return out }
+        let .Some(found) = find_revision(id)? else { return out }
+        next = found.parent
+        out.push(move found)
+    }
+    out
+}
+
+/// `history` as bytes, for other languages: `id || u32 length || revision block` for each.
+pub fn pack_history(revisions: Vec<Revision>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for r in revisions {
+        out.push_bytes(r.id)
+        push_span(mut out, encode_revision(r.parent, r.root, r.timestamp, r.sequence, r.metadata))
+    }
+    out
+}
+
+@derive(Copy)
+pub struct Collected {
+    pub deleted_blocks: u64,
+    pub retained_blocks: u64,
+    pub retained_revisions: u64,
+    pub scanned_blocks: u64,
+}
+
+/// The blocks and revisions to keep.
+priv struct Marks {
+    blocks: Set<(u64, u64, u64, u64)>,
+    revisions: Set<(u64, u64, u64, u64)>,
+}
+
+/// Deletes every block that isn't needed by the newest `keep_latest` revisions, by a revision in
+/// `retain`, or by another root.
+///
+/// `pinned` lists tree roots that open snapshots still read. Their trees stay, but their revisions can
+/// go. Hosts whose snapshots have their own read transaction don't need it. Both lists are hashes
+/// joined together.
+pub fn collect_garbage(keep_latest: u64, retain: [u8], pinned: [u8]) -> Collected needs { Sql } fails { Failure } {
+    if keep_latest == 0 || retain.len() % HASH_LENGTH != 0 || pinned.len() % HASH_LENGTH != 0 { fail .BadInput }
+    let marks = Marks {
+        blocks: Set.new<(u64, u64, u64, u64)>(),
+        revisions: Set.new<(u64, u64, u64, u64)>(),
+    }
+    let name: Vec<u8> = []
+    let query = FIRST_ROOT
+    loop {
+        let .Some(found) = Sql.get(query, name)? else { break }
+        name = move found
+        query = NEXT_ROOT
+        mark_chain(name, if std.bytes.eq(name, HEAD) { keep_latest } else { NO_LIMIT }, mut marks)?
+    }
+    let at: u64 = 0
+    while at < retain.len() {
+        mark_revision(revision(retain[at..at + HASH_LENGTH])?, mut marks)?
+        at += HASH_LENGTH
+    }
+    let retained_blocks = marks.blocks.len()
+    at = 0
+    while at < pinned.len() {
+        mark_tree(to_hash(pinned[at..at + HASH_LENGTH]), mut marks.blocks)?
+        at += HASH_LENGTH
+    }
+
+    let deleted: u64 = 0
+    let scanned: u64 = 0
+    let last: Vec<u8> = []
+    loop {
+        let .Some(hash) = Sql.get(NEXT_BLOCK, last)? else { break }
+        if hash.len() != HASH_LENGTH { fail .Corrupt }
+        scanned += 1
+        if !marks.blocks.contains(hash_id(to_hash(hash))) {
+            let _ = Sql.run(DELETE_BLOCK, hash, hash)?
+            deleted += 1
+        }
+        last = move hash
+    }
+    Collected {
+        deleted_blocks: deleted,
+        retained_blocks,
+        retained_revisions: marks.revisions.len(),
+        scanned_blocks: scanned,
+    }
+}
+
+priv fn mark_chain(name: [u8], limit: u64, mut marks: Marks) needs { Sql } fails { Failure } {
+    let .Some(start) = read_root(name)? else { fail .Corrupt }
+    let next: Option<[u8; 32]> = .Some(to_hash(start))
+    let count: u64 = 0
+    while count < limit {
+        let .Some(id) = next else { return }
+        let .Some(found) = find_revision(id)? else {
+            if count == 0 { fail .Corrupt }
+            return
+        }
+        next = found.parent
+        mark_revision(found, mut marks)?
+        count += 1
+    }
+}
+
+priv fn mark_revision(r: Revision, mut marks: Marks) needs { Sql } fails { Failure } {
+    let _ = marks.blocks.insert(hash_id(r.id))
+    let _ = marks.revisions.insert(hash_id(r.id))
+    mark_tree(r.root, mut marks.blocks)?
+}
+
+/// Marks a tree and its payloads. Reads each block at most once, however many revisions share it.
+priv fn mark_tree(hash: [u8; 32], mut blocks: Set<(u64, u64, u64, u64)>) needs { Sql } fails { Failure } {
+    if blocks.contains(hash_id(hash)) { return }
+    let node = load_node(hash)?
+    let _ = blocks.insert(hash_id(hash))
+    for i in 0..node.len() {
+        if !node.leaf {
+            mark_tree(node.child(i), mut blocks)?
+        } else if payload_hash(node.value(i))? is .Some(payload) {
+            if !blocks.contains(hash_id(payload)) {
+                let _ = load_payload(payload)?
+                let _ = blocks.insert(hash_id(payload))
+            }
+        }
+    }
+}
+
+priv fn find_revision(id: [u8]) -> Option<Revision> needs { Sql } fails { Failure } {
+    if id.len() != HASH_LENGTH { return .None }
+    let .Some(data) = read_block(id)? else { return .None }
+    .Some(decode_revision(to_hash(id), data)?)
+}
+
+/// Saves a revision block, makes it the head, and returns its id.
+priv fn move_head(data: Vec<u8>) -> [u8; 32] needs { Sql } fails { Failure } {
+    let id = block_hash(data)
+    insert_block(id, data)?
+    set_root(HEAD, id)?
+    id
+}
+
+priv fn encode_revision(parent: Option<[u8; 32]>, root: [u8; 32], timestamp: u64, sequence: u64, metadata: Option<Vec<u8>>) -> Vec<u8> {
+    let data: Vec<u8> = Vec.with_capacity_u8(128)
+    data.push_bytes(MAGIC)
+    data.push(REVISION)
+    match parent {
+        .Some(id) => {
+            data.push(1)
+            data.push_bytes(id)
+        },
+        .None => data.push(0),
+    }
+    data.push_bytes(root)
+    data.push_u64_be(timestamp)
+    data.push_u64_be(sequence)
+    match metadata {
+        .Some(bytes) => push_span(mut data, bytes),
+        .None => data.push_u32_be(NO_METADATA),
+    }
+    data
+}
+
+priv fn decode_revision(id: [u8; 32], data: [u8]) -> Revision fails { Failure } {
+    if block_type(data)? != REVISION { fail .Corrupt }
+    let r = std.bytes.Reader.new(data)
+    let _ = r.skip(HEADER_LENGTH)
+    let .Some(has_parent) = r.u8() else { fail .Corrupt }
+    if has_parent > 1 { fail .Corrupt }
+    let parent: Option<[u8; 32]> = .None
+    if has_parent == 1 { parent = .Some(read_hash(mut r)?) }
+    let root = read_hash(mut r)?
+    let .Some(timestamp) = r.u64_be() else { fail .Corrupt }
+    let .Some(sequence) = r.u64_be() else { fail .Corrupt }
+    let .Some(length) = r.u32_be() else { fail .Corrupt }
+    let metadata: Option<Vec<u8>> = .None
+    if length != NO_METADATA {
+        let .Some(bytes) = r.take(length.to_u64()) else { fail .Corrupt }
+        metadata = .Some(bytes.to_vec())
+    }
+    if !r.is_empty() { fail .Corrupt }
+    Revision { id, parent, root, timestamp, sequence, metadata: move metadata }
+}
+
+priv fn read_hash(mut r: std.bytes.Reader) -> [u8; 32] fails { Failure } {
+    let .Some(bytes) = r.take(HASH_LENGTH) else { fail .Corrupt }
+    to_hash(bytes)
+}

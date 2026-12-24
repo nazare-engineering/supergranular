@@ -1,7 +1,8 @@
 /// Wasm exports for `kbs_store`, and the imports that connect it to the host's SQLite.
 ///
 /// Results are 1 or a length on success, -1 for `not found`, and a `kbs_store.status` otherwise.
-/// The host runs `kbs_publish` and `kbs_apply` in a transaction and rolls it back on failure.
+/// The host runs `kbs_publish`, `kbs_apply`, `kbs_open`, `kbs_commit` and `kbs_collect_garbage` in a
+/// transaction and rolls it back on failure.
 namespace kbs_sqlite_wasm
 
 pub const OK: i32 = 1
@@ -83,12 +84,7 @@ pub fn publish(name: [u8], expected: [u8], next: [u8], blocks: [u8]) -> i32 {
 /// Writes the new root's hash into `out`.
 @export("kbs_apply")
 pub fn apply(name: [u8], expected: [u8], edits: [u8], mut out: [u8]) -> i32 {
-    provide { HostSql, WasmSql } {
-        match (try kbs_store.apply(name, expected, edits)) {
-            .Ok(root) => std.slice.copy_from(mut out, root).to_i32(),
-            .Err(e) => kbs_store.status(e),
-        }
-    }
+    provide { HostSql, WasmSql } { answer_hash(try kbs_store.apply(name, expected, edits), mut out) }
 }
 
 @export("kbs_get")
@@ -97,9 +93,9 @@ pub fn get(root: [u8], key: [u8], mut out: [u8]) -> i32 {
 }
 
 @export("kbs_scan")
-pub fn scan(root: [u8], lower: [u8], upper: [u8], reverse: u32, limit: u32, mut out: [u8]) -> i32 {
+pub fn scan(root: [u8], lower: [u8], upper: [u8], reverse: u32, limit: u32, max_bytes: u32, mut out: [u8]) -> i32 {
     provide { HostSql, WasmSql } {
-        answer_list(try kbs_store.scan(root, lower, upper, reverse != 0, limit.to_u64()), mut out)
+        answer_list(try kbs_store.scan(root, lower, upper, reverse != 0, limit.to_u64(), max_bytes.to_u64()), mut out)
     }
 }
 
@@ -115,5 +111,54 @@ priv fn answer_list(list: Result<Vec<u8>, kbs_store.Failure>, mut out: [u8]) -> 
             bytes.len().to_i32()
         },
         .Err(e) => kbs_store.status(e),
+    }
+}
+
+priv fn answer_hash(result: Result<[u8; 32], kbs_store.Failure>, mut out: [u8]) -> i32 {
+    match result {
+        .Ok(hash) => std.slice.copy_from(mut out, hash).to_i32(),
+        .Err(e) => kbs_store.status(e),
+    }
+}
+
+/// Writes the head's id into `out`.
+@export("kbs_open")
+pub fn open(timestamp: u64, mut out: [u8]) -> i32 {
+    provide { HostSql, WasmSql } { answer_hash(try kbs_store.open(timestamp), mut out) }
+}
+
+/// Writes the new revision's id into `out`. `metadata` is ignored unless `has_metadata` is 1.
+@export("kbs_commit")
+pub fn commit(expected: [u8], edits: [u8], has_metadata: u32, metadata: [u8], timestamp: u64, mut out: [u8]) -> i32 {
+    let kept: Option<Vec<u8>> = .None
+    if has_metadata != 0 { kept = .Some(metadata.to_vec()) }
+    provide { HostSql, WasmSql } { answer_hash(try kbs_store.commit(expected, edits, kept, timestamp), mut out) }
+}
+
+@export("kbs_history")
+pub fn history(from: [u8], limit: u32, mut out: [u8]) -> i32 {
+    provide { HostSql, WasmSql } {
+        match (try kbs_store.history(from, limit.to_u64())) {
+            .Ok(revisions) => answer_list(.Ok(kbs_store.pack_history(revisions)), mut out),
+            .Err(e) => kbs_store.status(e),
+        }
+    }
+}
+
+/// Writes four big-endian u64s into `out`, in the order of `kbs_store.Collected`.
+@export("kbs_collect_garbage")
+pub fn collect_garbage(keep_latest: u64, retain: [u8], pinned: [u8], mut out: [u8]) -> i32 {
+    provide { HostSql, WasmSql } {
+        match (try kbs_store.collect_garbage(keep_latest, retain, pinned)) {
+            .Ok(done) => {
+                let counts: Vec<u8> = []
+                counts.push_u64_be(done.deleted_blocks)
+                counts.push_u64_be(done.retained_blocks)
+                counts.push_u64_be(done.retained_revisions)
+                counts.push_u64_be(done.scanned_blocks)
+                answer_list(.Ok(counts), mut out)
+            },
+            .Err(e) => kbs_store.status(e),
+        }
     }
 }

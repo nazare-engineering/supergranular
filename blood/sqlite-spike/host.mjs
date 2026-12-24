@@ -5,20 +5,26 @@ const FAILURES = {
   [-4]: "missing-block",
   [-5]: "bad-input",
   [-6]: "corrupt",
+  [-7]: "revision-not-found",
+  [-8]: "unsupported-format",
 };
 const NOT_FOUND = -1;
 const HOST_FAILED = -2;
 
 /** For scans without a limit. */
 const NO_LIMIT = 0xffff_ffff;
+/** For garbage collection that keeps every revision. */
+const KEEP_ALL = 0xffff_ffff_ffff_ffffn;
 
-class StoreFailure extends Error {}
+/** `message` is one of the failures above. `cause` is the host's own error, if there was one. */
+export class StoreFailure extends Error {}
 
 /**
  * `sql` is { exec(sql), run(sql, a, b): rows changed, get(sql, a): Uint8Array | undefined }.
  * `transaction(body)` runs `body` in a transaction and rolls it back if `body` throws.
  */
-export function createStore(module, sql, transaction) {
+export function createStore(module, mainSql, transaction) {
+  let sql = mainSql;
   let api;
   let value; // Kept between kbs_sql_get and kbs_sql_take.
   let hostError;
@@ -72,7 +78,7 @@ export function createStore(module, sql, transaction) {
     };
     try {
       const args = inputs.flatMap((input) => {
-        if (typeof input === "number") return [input];
+        if (typeof input !== "object") return [input]; // A number, or a bigint for u64.
         const ptr = allocate(input.length);
         new Uint8Array(api.memory.buffer).set(input, ptr);
         return [ptr, input.length];
@@ -125,6 +131,54 @@ export function createStore(module, sql, transaction) {
   }
 
   return {
+    /** Runs `body`, which must be synchronous, with all reads going to `otherSql`. */
+    withSql(otherSql, body) {
+      sql = otherSql;
+      try {
+        return body();
+      } finally {
+        sql = mainSql;
+      }
+    },
+    /**
+     * Creates the store if it's new, and returns the head revision's id. This and the next three
+     * throw a StoreFailure. Run `open`, `commit` and `collectGarbage` in a transaction.
+     */
+    open: (timestamp) => call("kbs_open", [timestamp], 32).output,
+    commit: (expected, edits, metadata, timestamp) =>
+      call(
+        "kbs_commit",
+        [
+          expected,
+          frameEdits(edits),
+          Number(metadata !== undefined),
+          metadata ?? NONE,
+          timestamp,
+        ],
+        32,
+      ).output,
+    /** Up to `limit` revisions, newest first. */
+    history: (from, limit = NO_LIMIT) =>
+      parseHistory(
+        read("kbs_history", [from, limit], limit === 1 ? 1024 : 16 * 1024),
+      ),
+    /** `pinned` lists tree roots to keep for open snapshots. */
+    collectGarbage({ keepLatest = KEEP_ALL, retain = [], pinned = [] } = {}) {
+      const { output } = call(
+        "kbs_collect_garbage",
+        [BigInt(keepLatest), joinHashes(retain), joinHashes(pinned)],
+        32,
+      );
+      const view = new DataView(output.buffer);
+      const [deletedBlocks, retainedBlocks, retainedRevisions, scannedBlocks] =
+        [0, 8, 16, 24].map((at) => Number(view.getBigUint64(at)));
+      return {
+        deletedBlocks,
+        retainedBlocks,
+        retainedRevisions,
+        scannedBlocks,
+      };
+    },
     createTables: () => void call("kbs_create_tables", []),
     readRoot: (name) => read("kbs_read_root", [encode(name)], 32),
     readBlock: (hash) => read("kbs_read_block", [hash], 16 * 1024),
@@ -150,12 +204,31 @@ export function createStore(module, sql, transaction) {
           ).output,
       ),
     get: (root, key) => read("kbs_get", [root, key], 1024),
-    /** Entries with `lower <= key < upper`. Leave out a bound for no limit. */
-    scan: (root, { lower, upper, reverse = false, limit = NO_LIMIT } = {}) =>
+    /**
+     * Entries with `lower <= key < upper`. Leave out a bound for no limit. Stops after the entry that
+     * brings the result to `maxBytes`, counting 8 bytes for each entry's lengths.
+     */
+    scan: (
+      root,
+      {
+        lower,
+        upper,
+        reverse = false,
+        limit = NO_LIMIT,
+        maxBytes = NO_LIMIT,
+      } = {},
+    ) =>
       parseEntries(
         read(
           "kbs_scan",
-          [root, lower ?? NONE, upper ?? NONE, Number(reverse), limit],
+          [
+            root,
+            lower ?? NONE,
+            upper ?? NONE,
+            Number(reverse),
+            limit,
+            maxBytes,
+          ],
           64 * 1024,
         ),
       ),
@@ -202,12 +275,24 @@ export function frameEdits(edits) {
   return framed;
 }
 
+function joinHashes(hashes) {
+  const joined = new Uint8Array(hashes.length * 32);
+  hashes.forEach((hash, i) => {
+    joined.set(hash, i * 32);
+  });
+  return joined;
+}
+
 function reader(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
   let offset = 0;
   return {
     done: () => offset === bytes.length,
     byte: () => bytes[offset++],
+    take(length) {
+      offset += length;
+      return bytes.slice(offset - length, offset);
+    },
     span() {
       const start = offset + 4;
       offset = start + view.getUint32(offset);
@@ -235,4 +320,26 @@ export function parseChanges(bytes) {
     changes.push(change);
   }
   return changes;
+}
+
+/** `id || u32 length || revision block` for each. See specs/storage/binary-format.md. */
+export function parseHistory(bytes) {
+  const revisions = [];
+  const r = reader(bytes);
+  while (!r.done()) {
+    const id = r.take(32);
+    const data = r.span();
+    const view = new DataView(data.buffer, data.byteOffset, data.length);
+    const root = data[5] === 1 ? 38 : 6; // Magic, type and parent flag, then a parent if flagged.
+    const metadata = root + 52;
+    const hasMetadata = view.getUint32(root + 48) !== 0xffff_ffff;
+    revisions.push({
+      id,
+      parent: root === 38 ? data.slice(6, 38) : null,
+      root: data.slice(root, root + 32),
+      timestamp: view.getBigUint64(root + 32),
+      ...(hasMetadata ? { metadata: data.slice(metadata) } : {}),
+    });
+  }
+  return revisions;
 }

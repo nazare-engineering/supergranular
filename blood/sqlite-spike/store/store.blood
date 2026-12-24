@@ -18,6 +18,9 @@ pub enum Failure {
     BadInput,
     /// A stored block doesn't match its hash.
     Corrupt,
+    RevisionNotFound,
+    /// The file was written by a different format version.
+    UnsupportedFormat,
 }
 
 /// Failures as C and Wasm hosts see them. -1 is `not found`.
@@ -28,6 +31,8 @@ pub fn status(failure: Failure) -> i32 {
         .MissingBlock => -4,
         .BadInput => -5,
         .Corrupt => -6,
+        .RevisionNotFound => -7,
+        .UnsupportedFormat => -8,
     }
 }
 
@@ -43,13 +48,17 @@ pub service Sql {
 priv const SELECT_ROOT: str = "SELECT hash FROM roots WHERE name = CAST(? AS TEXT)"
 priv const SET_ROOT: str = "INSERT INTO roots(name, hash) VALUES (CAST(? AS TEXT), ?) ON CONFLICT(name) DO UPDATE SET hash = excluded.hash"
 const SELECT_BLOCK: str = "SELECT data FROM blocks WHERE hash = ?"
+priv const SELECT_METADATA: str = "SELECT value FROM storage_metadata WHERE key = CAST(? AS TEXT)"
 priv const INSERT_BLOCK: str = "INSERT INTO blocks(hash, data) VALUES (?, ?) ON CONFLICT(hash) DO NOTHING"
 
+/// Creates the tables if they don't exist, and checks the format version if they do.
 pub fn create_tables() needs { Sql } fails { Failure } {
     Sql.exec("CREATE TABLE IF NOT EXISTS blocks (hash BLOB PRIMARY KEY NOT NULL, data BLOB NOT NULL) WITHOUT ROWID")?
     Sql.exec("CREATE TABLE IF NOT EXISTS roots (name TEXT PRIMARY KEY NOT NULL, hash BLOB NOT NULL, FOREIGN KEY (hash) REFERENCES blocks(hash)) WITHOUT ROWID")?
     Sql.exec("CREATE TABLE IF NOT EXISTS storage_metadata (key TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL) WITHOUT ROWID")?
     Sql.exec("INSERT INTO storage_metadata(key, value) VALUES ('format-version', x'02') ON CONFLICT(key) DO NOTHING")?
+    let .Some(version) = Sql.get(SELECT_METADATA, b"format-version")? else { fail .Corrupt }
+    if !std.bytes.eq(version, b"\x02") { fail .UnsupportedFormat }
 }
 
 pub fn block_hash(data: [u8]) -> [u8; 32] {

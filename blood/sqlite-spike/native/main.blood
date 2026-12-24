@@ -9,8 +9,12 @@
 ///     kbs-sqlite scan DB ROOT LOWER|- UPPER|- forward|reverse LIMIT OUTPUT_FILE
 ///     kbs-sqlite diff DB FROM TO LOWER|- UPPER|- OUTPUT_FILE
 ///     kbs-sqlite bench DB NAME OPERATIONS_FILE
+///     kbs-sqlite open DB TIMESTAMP
+///     kbs-sqlite commit DB EXPECTED_ID EDITS_FILE METADATA_FILE|- TIMESTAMP
+///     kbs-sqlite history DB FROM_ID LIMIT OUTPUT_FILE
+///     kbs-sqlite gc DB KEEP_LATEST RETAINED_IDS|- PINNED_ROOTS|-
 ///
-/// Hashes and keys are hex. Prints one line: `ok`, `none`, a hash, or `failed` and a `kbs_store.status` code.
+/// Hashes and keys are hex. Prints one line: `ok`, `none`, a hash, counts, or `failed` and a `kbs_store.status` code.
 namespace kbs_sqlite_native
 
 /// `kbs_store.Sql` on a file. One connection, closed when the layer's scope ends.
@@ -89,11 +93,13 @@ priv fn file_get(file: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>, sql: s
     .Some(value.to_vec())
 }
 
-/// Runs `kbs_store.publish` in one transaction, as a Durable Object host does with `transactionSync`.
-priv fn publish(name: [u8], expected: [u8], next: [u8], blocks: [u8]) needs { kbs_store.Sql } fails { kbs_store.Failure } {
-    kbs_store.Sql.exec("BEGIN IMMEDIATE")?
-    match (try kbs_store.publish(name, expected, next, blocks)) {
-        .Ok(_) => kbs_store.Sql.exec("COMMIT")?,
+/// Commits the open transaction if `result` is a success, and rolls it back otherwise.
+priv fn finish<T>(move result: Result<T, kbs_store.Failure>) -> T needs { kbs_store.Sql } fails { kbs_store.Failure } {
+    match move result {
+        .Ok(value) => {
+            kbs_store.Sql.exec("COMMIT")?
+            value
+        },
         .Err(e) => {
             kbs_store.Sql.exec("ROLLBACK")?
             fail e
@@ -101,19 +107,16 @@ priv fn publish(name: [u8], expected: [u8], next: [u8], blocks: [u8]) needs { kb
     }
 }
 
+/// Runs `kbs_store.publish` in one transaction, as a Durable Object host does with `transactionSync`.
+priv fn publish(name: [u8], expected: [u8], next: [u8], blocks: [u8]) needs { kbs_store.Sql } fails { kbs_store.Failure } {
+    kbs_store.Sql.exec("BEGIN IMMEDIATE")?
+    finish(try kbs_store.publish(name, expected, next, blocks))?
+}
+
 /// Runs `kbs_store.apply` in one transaction.
 priv fn apply(name: [u8], expected: [u8], edits: [u8]) -> [u8; 32] needs { kbs_store.Sql } fails { kbs_store.Failure } {
     kbs_store.Sql.exec("BEGIN IMMEDIATE")?
-    match (try kbs_store.apply(name, expected, edits)) {
-        .Ok(root) => {
-            kbs_store.Sql.exec("COMMIT")?
-            root
-        },
-        .Err(e) => {
-            kbs_store.Sql.exec("ROLLBACK")?
-            fail e
-        },
-    }
+    finish(try kbs_store.apply(name, expected, edits))?
 }
 
 /// Times operations in one process. Returns each one's nanoseconds, then the final root.
@@ -136,7 +139,7 @@ priv fn bench(name: [u8], operations: [u8]) -> str needs { kbs_store.Sql } fails
         } else if operation[0] == 1 {
             if kbs_store.get(root, body)? is .Some(value) { found += value.len() }
         } else {
-            found += kbs_store.scan(root, body, [], false, 100)?.len()
+            found += kbs_store.scan(root, body, [], false, 100, kbs_store.NO_LIMIT)?.len()
         }
         let elapsed = std.perf.now_ns() - start
         line.push("$elapsed ")
@@ -164,6 +167,12 @@ priv fn unhex(text: str) -> Vec<u8> fails { kbs_store.Failure } {
         .Ok(bytes) => bytes,
         .Err(_) => fail kbs_store.Failure.BadInput,
     }
+}
+
+priv fn number(text: str) -> u64 fails { kbs_store.Failure } {
+    let parsed: Option<u64> = try std.num.parse_u64(text)
+    let .Some(n) = parsed else { fail kbs_store.Failure.BadInput }
+    n
 }
 
 priv fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { kbs_store.Failure } {
@@ -205,9 +214,8 @@ priv fn command(args: Vec<str>) -> str needs { kbs_store.Sql, std.sys.Fs } fails
         return "ok"
     }
     if args[0] == "scan" && args.len() == 8 {
-        let parsed: Option<u64> = try std.num.parse_u64(args[6])
-        let .Some(limit) = parsed else { fail kbs_store.Failure.BadInput }
-        let found = kbs_store.scan(unhex(args[2])?, optional(args[3])?, optional(args[4])?, args[5] == "reverse", limit)?
+        let limit = number(args[6])?
+        let found = kbs_store.scan(unhex(args[2])?, optional(args[3])?, optional(args[4])?, args[5] == "reverse", limit, kbs_store.NO_LIMIT)?
         write_file(args[7], found)?
         return "ok"
     }
@@ -215,6 +223,32 @@ priv fn command(args: Vec<str>) -> str needs { kbs_store.Sql, std.sys.Fs } fails
         let changes = kbs_store.diff(unhex(args[2])?, unhex(args[3])?, optional(args[4])?, optional(args[5])?)?
         write_file(args[6], changes)?
         return "ok"
+    }
+    if args[0] == "open" && args.len() == 3 {
+        let timestamp = number(args[2])?
+        kbs_store.Sql.exec("BEGIN IMMEDIATE")?
+        return std.enc.hex_str(finish(try kbs_store.open(timestamp))?)
+    }
+    if args[0] == "commit" && args.len() == 6 {
+        let expected = unhex(args[2])?
+        let edits = read_file(args[3])?
+        let metadata: Option<Vec<u8>> = .None
+        if args[4] != "-" { metadata = .Some(read_file(args[4])?) }
+        let timestamp = number(args[5])?
+        kbs_store.Sql.exec("BEGIN IMMEDIATE")?
+        return std.enc.hex_str(finish(try kbs_store.commit(expected, edits, metadata, timestamp))?)
+    }
+    if args[0] == "history" && args.len() == 5 {
+        write_file(args[4], kbs_store.pack_history(kbs_store.history(unhex(args[2])?, number(args[3])?)?))?
+        return "ok"
+    }
+    if args[0] == "gc" && args.len() == 5 {
+        let keep = number(args[2])?
+        let retain = optional(args[3])?
+        let pinned = optional(args[4])?
+        kbs_store.Sql.exec("BEGIN IMMEDIATE")?
+        let done = finish(try kbs_store.collect_garbage(keep, retain, pinned))?
+        return "${done.deleted_blocks} ${done.retained_blocks} ${done.retained_revisions} ${done.scanned_blocks}"
     }
     if args[0] == "bench" && args.len() == 4 {
         kbs_store.create_tables()?

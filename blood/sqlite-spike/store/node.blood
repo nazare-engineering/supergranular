@@ -58,11 +58,9 @@ fn hash_id(hash: [u8; 32]) -> (u64, u64, u64, u64) {
     )
 }
 
-/// Reads a block that a tree refers to. Like the TypeScript engine, this trusts the database and
-/// doesn't hash the block again.
+/// Reads a block that a tree refers to, and checks its hash.
 fn load(hash: [u8]) -> Vec<u8> needs { Sql } fails { Failure } {
-    if hash.len() != HASH_LENGTH { fail .BadInput }
-    let .Some(data) = Sql.get(SELECT_BLOCK, hash)? else { fail .MissingBlock }
+    let .Some(data) = read_block(hash)? else { fail .MissingBlock }
     data
 }
 
@@ -71,13 +69,16 @@ fn load_node(hash: [u8]) -> Node needs { Sql } fails { Failure } {
     decode_node(move data)?
 }
 
-fn has_header(data: [u8], block_type: u8) -> bool {
-    data.len() >= HEADER_LENGTH && std.bytes.eq(data[0..4], MAGIC) && data[4] == block_type
+fn block_type(data: [u8]) -> u8 fails { Failure } {
+    if data.len() < HEADER_LENGTH { fail .Corrupt }
+    if !std.bytes.eq(data[0..4], MAGIC) { fail .UnsupportedFormat }
+    data[4]
 }
 
 fn decode_node(move data: Vec<u8>) -> Node fails { Failure } {
-    let leaf = has_header(data, LEAF)
-    if !leaf && !has_header(data, INTERNAL) { fail .Corrupt }
+    let kind = block_type(data)?
+    let leaf = kind == LEAF
+    if !leaf && kind != INTERNAL { fail .Corrupt }
     let items = decode_items(data, leaf)?
     Node { leaf, data: move data, items: move items }
 }
@@ -113,13 +114,22 @@ fn decode_items(data: [u8], leaf: bool) -> Vec<Item> fails { Failure } {
 
 /// Turns a leaf's encoded value into the caller's value, reading its payload block if it has one.
 fn decode_value(encoded: [u8]) -> Vec<u8> needs { Sql } fails { Failure } {
-    if encoded.len() > 0 && encoded.len() <= PAYLOAD_THRESHOLD && encoded[0] == 0 {
-        return encoded[1..].to_vec()
-    }
+    let .Some(hash) = payload_hash(encoded)? else { return encoded[1..].to_vec() }
+    load_payload(hash)?[HEADER_LENGTH..].to_vec()
+}
+
+/// The payload block that an encoded value refers to, or `.None` if the value is inline.
+fn payload_hash(encoded: [u8]) -> Option<[u8; 32]> fails { Failure } {
+    if encoded.len() > 0 && encoded.len() <= PAYLOAD_THRESHOLD && encoded[0] == 0 { return .None }
     if encoded.len() != 1 + HASH_LENGTH || encoded[0] != 1 { fail .Corrupt }
-    let data = load(encoded[1..])?
-    if data.len() < HEADER_LENGTH + PAYLOAD_THRESHOLD || !has_header(data, PAYLOAD) { fail .Corrupt }
-    data[HEADER_LENGTH..].to_vec()
+    .Some(to_hash(encoded[1..]))
+}
+
+/// Reads a payload block, with its header.
+fn load_payload(hash: [u8; 32]) -> Vec<u8> needs { Sql } fails { Failure } {
+    let data = load(hash)?
+    if data.len() < HEADER_LENGTH + PAYLOAD_THRESHOLD || block_type(data)? != PAYLOAD { fail .Corrupt }
+    data
 }
 
 /// A block and the largest key below it. `data` is empty if the block is known to be stored.

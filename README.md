@@ -2,41 +2,69 @@
 
 A framework for building intelligent software.
 
-Supergranular brings versioned state, graph primitives, and computation together. Its goal is to make sophisticated AI-native applications possible with less code, fewer concepts, and fewer responsibilities for developers.
+Supergranular brings versioned state, graphs and computation together, so that AI-native applications need less
+code and fewer concepts. It's made of small packages that you can use on their own.
 
-## Packages
+It's at an early stage: storage works and is in alpha, and the rest isn't built yet.
 
-| Package | Description |
-| --- | --- |
-| `@supergranular/storage` | A versioned key-value store for Node.js and Cloudflare Durable Objects. |
-| [`supergranular.storage`](blood/storage/README.md) | Native storage for programs written in Blood. |
-| `@supergranular/graph` | Graph primitives. |
-| `@supergranular/compute` | Computation primitives. |
+## What's built
 
-## Status
+[![npm](https://img.shields.io/npm/v/%40supergranular%2Fstorage/alpha)](https://www.npmjs.com/package/@supergranular/storage)
 
-Supergranular is under active development. The storage package is in alpha.
+**Storage** is a key-value store that keeps its history. Every commit makes a new revision, and you can read any
+old one or see what changed between two. The data lives in SQLite.
 
-The storage engine is written in Blood and runs as WebAssembly. It implements deterministic Prolly Trees, immutable revisions, snapshots, optimistic commits, scans, history, diffs, stable binary blocks, defensive byte ownership, typed errors, retention, and garbage collection. It supports in-memory, SQLite file, and Durable Object storage.
+| Use it from | Package | Docs |
+| --- | --- | --- |
+| Node.js and Cloudflare Durable Objects | [`@supergranular/storage` on npm](https://www.npmjs.com/package/@supergranular/storage) | [README](packages/storage/README.md) |
+| [Blood](https://blood-lang.org) | `supergranular.storage`, installed from this repo | [README](blood/storage/README.md) |
+
+Both use the same engine, written in Blood. The npm package includes it as WebAssembly, so you don't need Blood.
+
+```sh
+npm install @supergranular/storage@alpha
+```
+
+```typescript
+import { decodeUtf8, encodeKey, encodeUtf8, openStorage } from "@supergranular/storage";
+
+const storage = await openStorage({ path: "./knowledge.sqlite" });
+
+await storage.commit({
+  expected: await storage.head(),
+  mutations: [{ tag: "put", key: encodeKey("greeting"), value: encodeUtf8("hello") }],
+});
+
+const snapshot = await storage.snapshot();
+const value = await snapshot.get(encodeKey("greeting"));
+console.log(value && decodeUtf8(value)); // hello
+
+snapshot.close();
+await storage.close();
+```
+
+The API and file format can still change in any release, without a migration. Don't keep your only copy of
+important data in it.
+
+## What's not built yet
+
+- **Graph:** graphs on top of storage. `packages/graph` is an empty placeholder.
+- **Compute:** computation on top of storage. `packages/compute` is an empty placeholder.
+
+Neither is on npm.
 
 ## Development
 
-This repository is a pnpm workspace.
+You need Node 24 or later and pnpm.
 
-```bash
+```sh
 pnpm install
 pnpm build
+pnpm test
 ```
 
-For watch mode:
-
-```bash
-pnpm dev
-```
-
-Each TypeScript package exposes its compiled `dist/index.js` entry point and matching declarations. The root TypeScript build generates JavaScript, source maps, declarations, and declaration maps.
-
-Consumers should import from public package interfaces, not package `src/` directories.
+You only need Blood to change the engine, and CI can build it for you: see
+[Build and test](blood/sqlite-spike/README.md#build-and-test).
 
 ## License
 

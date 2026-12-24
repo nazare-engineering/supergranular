@@ -59,3 +59,13 @@ jobs:
         run: pnpm install --frozen-lockfile && pnpm test
       - name: Compare speeds
         run: node blood/sqlite-spike/benchmark.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Count disk syncs per host
+        run: |
+          which strace || sudo apt-get install -y strace
+          export KEEP_OPERATIONS=/tmp/operations
+          strace -f -c -e trace=fsync,fdatasync,pwrite64,pwritev,write -o /tmp/all.txt node blood/sqlite-spike/benchmark.mjs > /dev/null
+          strace -f -y -e trace=fsync,fdatasync -o /tmp/native.txt blood/sqlite-spike/dist/kbs-sqlite bench /tmp/n.db tree /tmp/operations > /dev/null
+          echo "native:"; grep -oE '(fsync|fdatasync)\([0-9]+<[^>]*>' /tmp/native.txt | sed -E 's/\([0-9]+</ /' | sort | uniq -c
+          strace -f -y -e trace=fsync,fdatasync -o /tmp/js.txt node blood/sqlite-spike/benchmark.mjs > /dev/null
+          echo "all hosts, 5 runs:"; grep -oE '(fsync|fdatasync)\([0-9]+<[^>]*>' /tmp/js.txt | sed -E 's/\([0-9]+<.*\// /; s/>//' | sort | uniq -c
+          cat /tmp/all.txt

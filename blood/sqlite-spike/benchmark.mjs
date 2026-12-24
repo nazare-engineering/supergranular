@@ -27,7 +27,6 @@ import {
 import { createStore, frameEdits } from "./host.mjs";
 
 const ENTRIES = 10_000;
-const REPEAT = 60;
 const RUNS = 5;
 const dist = new URL("./dist/", import.meta.url);
 const module = new WebAssembly.Module(
@@ -43,8 +42,8 @@ const value = (seed) =>
 const put = (i, seed) => ({ key: key(i), value: value(seed) });
 const at = (i, step) => ((i * step) % ENTRIES) * 2;
 
-const repeat = (name, make) =>
-  Array.from({ length: REPEAT }, (_, i) => ({ name, ...make(i) }));
+const repeat = (name, make, count = 30) =>
+  Array.from({ length: count }, (_, i) => ({ name, ...make(i) }));
 
 const operations = [
   {
@@ -54,11 +53,15 @@ const operations = [
   ...repeat("replace 1 value", (i) => ({ edits: [put(at(i, 137), i + 1)] })),
   ...repeat("insert 1 key", (i) => ({ edits: [put(at(i, 1231) + 1, i)] })),
   ...repeat("append 1 key", (i) => ({ edits: [put(ENTRIES * 2 + i, i)] })),
-  ...repeat("change 100 keys", (i) => ({
-    edits: Array.from({ length: 100 }, (_, j) =>
-      put(at(i * 100 + j, 7919) + (j % 2), i + j),
-    ),
-  })),
+  ...repeat(
+    "change 100 keys",
+    (i) => ({
+      edits: Array.from({ length: 100 }, (_, j) =>
+        put(at(i * 100 + j, 7919) + (j % 2), i + j),
+      ),
+    }),
+    10,
+  ),
   ...repeat("get 1 value", (i) => ({ get: key(at(i, 3571)) })),
   ...repeat("scan 100 entries", (i) => ({ scan: key(at(i, 2411)) })),
 ];
@@ -184,6 +187,9 @@ const hosts = {
     const input = join(directory, "operations");
     writeFileSync(input, frameOperations());
     const program = new URL("kbs-sqlite", dist).pathname;
+    if (process.env.KEEP_OPERATIONS) {
+      writeFileSync(process.env.KEEP_OPERATIONS, frameOperations());
+    }
     const output = execFileSync(program, ["bench", path, "tree", input], {
       encoding: "utf8",
       maxBuffer: 1 << 24,
@@ -263,6 +269,10 @@ for (let run = 0; run < RUNS; run += 1) {
   }
 }
 
+const reads = new Set(
+  [...results.values()].map((r) => r.split(" ")[1]).filter(Boolean),
+);
+assert.equal(reads.size, 1, "every host must read the same amount");
 const roots = new Set([...results.values()].map((r) => r.split(" ")[0]));
 assert.equal(roots.size, 1, "every host must end with the same root");
 

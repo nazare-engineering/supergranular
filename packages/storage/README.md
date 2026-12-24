@@ -99,3 +99,7 @@ Old databases fail with `unsupported-format`. No migration is provided; use a fr
 - [`specs/storage/algorithms.md`](https://github.com/nazare-engineering/supergranular/blob/main/specs/storage/algorithms.md)
 - [`specs/storage/invariants.md`](https://github.com/nazare-engineering/supergranular/blob/main/specs/storage/invariants.md)
 - [`conformance/storage/v2.json`](https://github.com/nazare-engineering/supergranular/blob/main/conformance/storage/v2.json)
+
+## License
+
+Apache-2.0

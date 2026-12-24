@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.1.0-alpha.1
+
+The first alpha release.
+
+- Commits, snapshots, history, diffs, and range and prefix scans over binary keys and values
+- SQLite and in-memory storage
+- Garbage collection that keeps the revisions you choose
+- Binary format v2. Its blocks start with `SGR`. Files written by earlier development builds, whose blocks
+  start with `KBS`, can't be read.
+
+Known limits:
+
+- Only Node 24 or later is supported.
+- Appending keys is slower than replacing values.

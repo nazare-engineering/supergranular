@@ -2,6 +2,17 @@
 
 Embedded, versioned byte-key/byte-value storage for Supergranular.
 
+> **Alpha.** The API and the file format can change in any release, without a migration. Don't keep your
+> only copy of important data in it.
+
+## Install
+
+```sh
+npm install @supergranular/storage@alpha
+```
+
+It needs Node 24 or later, has no dependencies, and is an ES module. It uses Node's built-in SQLite.
+
 ## v0.1 capabilities
 
 - Binary keys and values
@@ -84,7 +95,7 @@ Each file-backed SQLite snapshot holds a separate read-only WAL transaction. Kee
 
 Old databases fail with `unsupported-format`. No migration is provided; use a fresh path for v2.
 
-- [`../../specs/storage/binary-format.md`](../../specs/storage/binary-format.md)
-- [`../../specs/storage/algorithms.md`](../../specs/storage/algorithms.md)
-- [`../../specs/storage/invariants.md`](../../specs/storage/invariants.md)
-- [`../../conformance/storage/v2.json`](../../conformance/storage/v2.json)
+- [`specs/storage/binary-format.md`](https://github.com/nazare-engineering/supergranular/blob/main/specs/storage/binary-format.md)
+- [`specs/storage/algorithms.md`](https://github.com/nazare-engineering/supergranular/blob/main/specs/storage/algorithms.md)
+- [`specs/storage/invariants.md`](https://github.com/nazare-engineering/supergranular/blob/main/specs/storage/invariants.md)
+- [`conformance/storage/v2.json`](https://github.com/nazare-engineering/supergranular/blob/main/conformance/storage/v2.json)

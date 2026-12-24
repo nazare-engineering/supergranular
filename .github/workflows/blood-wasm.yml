@@ -66,3 +66,19 @@ jobs:
       - name: Compare speeds
         shell: bash # Fails if the benchmark does, not only if `tee` does.
         run: node blood/sqlite-spike/benchmark.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.13.0'
+      - run: scripts/blood/setup-linux.sh
+      - run: scripts/blood/build-sqlite-spike.sh
+      - run: pnpm install --frozen-lockfile && pnpm build
+      - run: |
+          sudo apt-get install -y -qq linux-tools-$(uname -r) linux-tools-common >/dev/null 2>&1 || true
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          PERF=$(command -v perf) node blood/sqlite-spike/diagnose.mjs

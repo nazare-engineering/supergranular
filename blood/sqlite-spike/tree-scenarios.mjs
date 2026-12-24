@@ -208,17 +208,7 @@ export const treeScenarios = {
       upper: { key: upper, inclusive: false },
     });
     if (actual.length < 100) throw new Error("the diff is too small to test");
-    // TypeScript only applies the range where boundaries differ, so filter it here.
-    same(
-      showChanges(actual),
-      expected
-        .split(" ")
-        .filter(
-          (c) => c.slice(0, 6) >= hex(lower) && c.slice(0, 6) < hex(upper),
-        )
-        .join(" "),
-      "diff",
-    );
+    same(showChanges(actual), expected, "diff");
   },
 
   "tree: handles large values, empty keys and appends": async ({ open }) => {

@@ -1,0 +1,42 @@
+# Publishes @supergranular/storage to npm when a tag matches its version, such as v0.1.0-alpha.4.
+# npm trusts this file by its name, so there's no token. Renaming it breaks publishing.
+name: Publish to npm
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  storage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # Proves to npm which workflow this is.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.13.0'
+          registry-url: https://registry.npmjs.org
+      - name: Compare the tag with the package version
+        id: version
+        run: |
+          version=$(node -p 'require("./packages/storage/package.json").version')
+          if [ "$GITHUB_REF_NAME" = "v$version" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Not publishing: the tag is $GITHUB_REF_NAME, but the npm package is $version."
+          fi
+      - uses: pnpm/action-setup@v4
+        if: steps.version.outputs.publish
+      - name: Build and test
+        if: steps.version.outputs.publish
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          pnpm --filter @supergranular/storage test
+      - name: Publish
+        if: steps.version.outputs.publish
+        working-directory: packages/storage
+        run: npm publish --tag alpha

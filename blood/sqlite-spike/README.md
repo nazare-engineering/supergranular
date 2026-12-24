@@ -36,6 +36,9 @@ and rolls back its own transactions, because Durable Objects don't allow `BEGIN`
   in-memory database have only one connection, so garbage collection keeps the trees that open snapshots
   read. The native program has no snapshots that last between commands.
 
+`bsqlite` 0.0.22 reads a whole table for each `DELETE` or `UPDATE` that names a row by a `BLOB` key, so
+garbage collection deletes blocks in batches.
+
 ## Build and test
 
 Blood needs Linux, so CI builds both files. On Linux:

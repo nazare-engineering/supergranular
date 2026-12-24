@@ -171,6 +171,36 @@ function wasmStore(module, path) {
   return { store: withEngine(store, transaction), close };
 }
 
+/** Makes a store with 20,001 unused blocks, which takes three batches to delete. */
+async function storeWithGarbage(path) {
+  const storage = await openStorage({ path });
+  await storage.commit({
+    expected: await storage.head(),
+    mutations: [{ tag: "put", key: Uint8Array.of(1), value: Uint8Array.of(2) }],
+  });
+  await storage.close();
+  const db = new DatabaseSync(path);
+  db.exec(`
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20001)
+    INSERT INTO blocks SELECT randomblob(32), x'00' FROM n
+  `);
+  db.close();
+}
+
+function countBlocks(path) {
+  const db = new DatabaseSync(path);
+  const { n } = db.prepare("SELECT count(*) AS n FROM blocks").get();
+  db.close();
+  return n;
+}
+
+const collected = {
+  deletedBlocks: 20_001,
+  retainedBlocks: 4,
+  retainedRevisions: 2,
+  scannedBlocks: 20_005,
+};
+
 describe("native program on bsqlite", { skip: !runs(program) }, () => {
   for (const [name, scenario] of Object.entries({
     ...scenarios,
@@ -183,6 +213,14 @@ describe("native program on bsqlite", { skip: !runs(program) }, () => {
       await scenario({ open, reopen: open });
     });
   }
+
+  test("deletes garbage in several batches", async (t) => {
+    const directory = temporaryDirectory(t);
+    const path = join(directory, "kbs.db");
+    await storeWithGarbage(path);
+    assert.deepEqual(nativeStore(directory).collectGarbage(), collected);
+    assert.equal(countBlocks(path), 4);
+  });
 
   test("shares a file with real SQLite and the TypeScript backend", async (t) => {
     const directory = temporaryDirectory(t);
@@ -301,6 +339,17 @@ describe("Storage interface on the Wasm engine", () => {
     for await (const _ of stores[0].history()) revisions += 1;
     assert.equal(revisions, 2);
     for (const store of stores) await store.close();
+  });
+
+  test("deletes garbage in several batches", async (t) => {
+    const path = join(temporaryDirectory(t), "kbs.db");
+    await storeWithGarbage(path);
+    const storage = await openStorage({ path });
+    assert.deepEqual(await storage.collectGarbage(), collected);
+    const snapshot = await storage.snapshot();
+    assert.deepEqual(await snapshot.get(Uint8Array.of(1)), Uint8Array.of(2));
+    await storage.close();
+    assert.equal(countBlocks(path), 4);
   });
 
   test("reports a changed tree block as corruption", async (t) => {

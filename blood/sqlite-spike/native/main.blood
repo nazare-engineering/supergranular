@@ -23,39 +23,25 @@ layer FileSql(path: str): kbs_store.Sql needs { std.sys.Fs, std.sys.Stdio } fail
     defer close_file(move file)
 
     fn exec(sql: str) fails { kbs_store.Failure } {
-        let start = std.perf.now_ns()
-        let done = try file_exec(file, sql)
-        trace(start, sql)
-        match done {
+        match (try file_exec(file, sql)) {
             .Ok(_) => (),
             .Err(e) => fail refused(e),
         }
     }
 
     fn run(sql: str, a: [u8], b: [u8]) -> u64 fails { kbs_store.Failure } {
-        let start = std.perf.now_ns()
-        let done = try file_run(file, sql, a, b)
-        trace(start, sql)
-        match done {
+        match (try file_run(file, sql, a, b)) {
             .Ok(changed) => changed,
             .Err(e) => fail refused(e),
         }
     }
 
     fn get(sql: str, a: [u8]) -> Option<Vec<u8>> fails { kbs_store.Failure } {
-        let start = std.perf.now_ns()
-        let done = try file_get(file, sql, a)
-        trace(start, sql)
-        match move done {
+        match move (try file_get(file, sql, a)) {
             .Ok(value) => value,
             .Err(e) => fail refused(e),
         }
     }
-}
-
-priv fn trace(start: u64, sql: str) needs { std.sys.Stdio } {
-    let elapsed = std.perf.now_ns() - start
-    std.sys.Stdio.eprintln("T $elapsed $sql")
 }
 
 priv fn refused(e: bsqlite.Error) -> kbs_store.Failure needs { std.sys.Stdio } {

@@ -2,7 +2,7 @@
 
 **Version:** 0.1.0-draft  
 **Status:** Architectural specification  
-**Implementation:** TypeScript → Blood  
+**Implementation:** Blood, with a TypeScript reference  
 **Persistence:** SQLite  
 **Storage engine:** Prolly Trees
 
@@ -33,9 +33,6 @@ The primary measure of success is whether applications built on Supergranular re
 Applications / Agents
          │
          ▼
-Supergranular/graph · Supergranular/compute
-         │
-         ▼
      Supergranular/storage
          │
          ▼
@@ -48,13 +45,11 @@ Supergranular/graph · Supergranular/compute
 | Layer | Responsibility |
 |---|---|
 | Applications | Domain semantics and behavior |
-| Supergranular/graph | Relationships, traversal and graph indexes |
-| Supergranular/compute | Dependencies, invalidation and computation |
 | Supergranular/storage | Versioned KV semantics |
 | Prolly Tree engine | Ordered trees, chunking, structural sharing and diffs |
 | SQLite | Physical persistence, transactions and crash recovery |
 
-Storage must not depend on graph, compute or application-level abstractions.
+Storage must not depend on application-level abstractions.
 
 ## 4. Logical data model
 
@@ -345,57 +340,7 @@ const result = await storage.commit({
 
 The SDK should remain stable when moving to Blood. Public interfaces must not expose SQLite connections, SQL or internal tree nodes.
 
-## 18. Higher-level composition
-
-### Graphs
-
-```text
-node/m001
-node/a001
-edge/m001/annotated-by/a001
-reverse/a001/annotated-by/m001
-```
-
-Primary records and relationship indexes can be updated in one commit, inheriting versioning and snapshot consistency. Traversal and relationship semantics remain outside storage.
-
-### Annotations
-
-Independent records reference source records or other annotations. Storage does not interpret annotation types, provenance, spans or linguistic semantics.
-
-### Computation
-
-Supergranular/compute uses revisions and diffs to identify changed inputs, invalidate derived state and reproduce computations. Dependency tracking and scheduling remain outside storage.
-
-## 19. Repository organization
-
-```text
-supergranular/
-├── specs/storage/
-│   ├── semantics.md
-│   ├── invariants.md
-│   ├── binary-format.md
-│   └── algorithms.md
-├── conformance/storage/
-├── packages/
-│   ├── storage/
-│   ├── storage-core/
-│   ├── storage-prolly/
-│   ├── persistence-sqlite/
-│   ├── persistence-memory/
-│   └── storage-testing/
-├── benchmarks/
-│   ├── storage/
-│   └── workloads/
-└── pnpm-workspace.yaml
-```
-
-These are logical boundaries, not mandatory independent packages. Supergranular and agents remain standalone Git repositories; agents consume public interfaces.
-
-## 20. Development workflow
-
-Develop Supergranular and consuming applications in parallel. Use one canonical Supergranular checkout with continuously compiled outputs and locally linked packages, without npm publishing. CI and production must use reproducible Supergranular revisions rather than machine-specific links.
-
-## 21. Testing strategy
+## 18. Testing strategy
 
 ### Conformance
 
@@ -413,102 +358,16 @@ Verify reopening, durability of acknowledged commits, rollback, interrupted writ
 
 Fixtures must be independent of TypeScript and its testing framework, use documented binary encoding, and be executable by Blood. Binary-format fixtures verify canonical encodings, hashes and tree construction.
 
-## 22. Application-driven validation
-
-| Agent | Workloads |
-|---|---|
-| GhostWriter | Corpus ingestion, annotation storage, overlapping annotations, relationship indexes, historical author models, comparison of analytical results |
-| Reply Guy | Incremental ingestion, derived records, frequent updates, historical inspection, changes between computation inputs |
-| Strategic Intelligence | Evidence accumulation, evolving claims, entity relationships, historical assessments, provenance and revision consistency |
-
-Application semantics must not leak into storage.
-
-## 23. Performance evaluation
+## 19. Performance evaluation
 
 Measure point-read latency, range-scan throughput, commit latency, diff latency, database growth, block reuse, read/write amplification, memory consumption and concurrent conflict rate. Include realistic workloads. Guarantees must be measured, not assumed. Also measure application code and infrastructure responsibilities eliminated by Supergranular.
 
-## 24. Future Blood implementation
-
-The TypeScript implementation is the initial executable reference. Blood should preserve logical semantics, SDK behavior, canonical binary formats, tree algorithms, conformance fixtures, SQLite persistence and revision compatibility.
-
-Migration: TypeScript reference → portable specification → Blood implementation → differential testing → native/WASM integration → production replacement.
-
-Agents must not need to redesign their storage models. Blood interoperability, effect handling and memory management remain deferred until tooling matures.
-
-## 25. Deployment
-
-| Environment | Persistence arrangement |
-|---|---|
-| Tests | In-memory persistence |
-| Local development | Embedded SQLite |
-| Desktop | Embedded SQLite |
-| Native binary | Embedded SQLite |
-| Persistent server | Embedded SQLite |
-| Railway | SQLite on persistent volume |
-| Cloudflare | SQLite-backed Durable Objects |
-| Vercel | Remote SQLite-backed Supergranular service |
-
-Cloudflare requires a runtime-specific implementation preserving atomic publication. Ephemeral serverless filesystems must not be used for durable storage. Implement deployment adapters as applications require them.
-
-## 26. Non-goals
+## 20. Non-goals
 
 SQL query interfaces, relational schemas, PostgreSQL support, multiple SQL dialects, graph query languages, vector/full-text search, distributed consensus, replication, branch merging, reactive subscriptions, agent execution, computation scheduling, custom disk management and custom WAL are outside initial scope unless demonstrated requirements justify reconsideration.
 
-## 27. Initial implementation milestones
-
-1. **M1 — Semantic contract:** public interface, ordering, revisions, concurrency and conformance fixtures.
-2. **M2 — Reference model:** simple in-memory versioned ordered map as behavioral oracle.
-3. **M3 — Prolly Tree core:** immutable nodes, canonical encoding, deterministic chunking, reads, mutations, scans and diffs; validate against reference.
-4. **M4 — SQLite persistence:** blocks, publication, initialization, reopening and crash recovery.
-5. **M5 — Agent integration:** GhostWriter annotations and Reply Guy workloads; evolve applications and storage in parallel.
-6. **M6 — Format stabilization:** binary compatibility, realistic benchmarks and migration semantics.
-7. **M7 — Blood implementation:** begin when language and tooling are ready.
-
-## 28. Open specification decisions
-
-| Decision | Status |
-|---|---|
-| SQLite persistence | Committed |
-| Prolly Tree engine | Committed |
-| Binary keys and values | Proposed contract |
-| Bytewise key ordering | Proposed contract |
-| Linear revision history | Initial scope |
-| Whole-head optimistic concurrency | Initial scope |
-| Canonical binary encoding | To specify |
-| Hash algorithm | To select |
-| Chunking algorithm | To specify |
-| Node size limits | To benchmark |
-| Maximum key and value sizes | To specify |
-| Revision retention | To specify |
-| Garbage collection | Deferred |
-| Snapshot resource lifecycle | To specify |
-| Commit retry and uncertain outcomes | To specify |
-| Cache policy | To benchmark |
-| Blood interoperability | Deferred |
-| Cloudflare integration | To validate |
-
-Until retention and garbage collection are specified, retain all committed revisions and their reachable blocks.
-
-## 29. Acceptance criteria
-
-- Explicitly documented storage semantics and implemented public interface.
-- Prolly Trees provide immutable versioned state; SQLite provides durable persistence.
-- Correct atomic commits, conflict detection, historical snapshots and diffs.
-- Passing conformance suite.
-- Persistent state survives restarts; crash recovery is verified.
-- GhostWriter and Reply Guy exercise public interfaces.
-- Realistic workload benchmarks exist.
-- No application semantics embedded in storage.
-- Architecture remains portable to Blood.
-
-## 30. Governing principle
+## 21. Governing principle
 
 Supergranular/storage is not an application database, graph database or agent framework. It is a small, deterministic, versioned storage foundation from which more sophisticated intelligent systems can be constructed.
 
 **SQLite owns physical persistence. Prolly Trees own persistent state representation. Supergranular/storage owns versioning semantics. Higher layers own knowledge and computation.**
-
-## Draft decision notes
-
-Additional proposed decisions: atomic block insertion and root publication through one persistence operation; no-op commits create revisions; binary keys ordered by unsigned bytes; linear history and whole-head optimistic concurrency; initial retention of all revisions; ordered-map reference model for differential testing; full SQLite durability where supported.
-
-These decisions are revisable. This is an architectural specification, not a finalized on-disk format specification. No implementation or repository changes have been made. Maintain binary format, algorithms and conformance fixtures as separate subordinate specifications.

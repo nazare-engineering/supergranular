@@ -2,16 +2,14 @@
 
 A framework for building intelligent software.
 
-Supergranular brings versioned state, graphs and computation together, so that AI-native applications need less
-code and fewer concepts. It's made of small packages that you can use on their own.
+Its goal is that AI-native applications need less code and fewer concepts. It's made of small packages that you
+can use on their own. Storage is the first one, and it's in alpha.
 
-It's at an early stage: storage works and is in alpha, and the rest isn't built yet.
-
-## What's built
+## Storage
 
 [![npm](https://img.shields.io/npm/v/%40supergranular%2Fstorage/alpha)](https://www.npmjs.com/package/@supergranular/storage)
 
-**Storage** is a key-value store that keeps its history. Every commit makes a new revision, and you can read any
+Storage is a key-value store that keeps its history. Every commit makes a new revision, and you can read any
 old one or see what changed between two. The data lives in SQLite.
 
 | Use it from | Package | Docs |
@@ -45,13 +43,6 @@ await storage.close();
 
 The API and file format can still change in any release, without a migration. Don't keep your only copy of
 important data in it.
-
-## What's not built yet
-
-- **Graph:** graphs on top of storage. `packages/graph` is an empty placeholder.
-- **Compute:** computation on top of storage. `packages/compute` is an empty placeholder.
-
-Neither is on npm.
 
 ## Development
 

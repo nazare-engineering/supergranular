@@ -1,0 +1,81 @@
+/// Wasm exports for `kbs_store`, and the imports that connect it to the host's SQLite.
+///
+/// Results are 1 or a length on success, -1 for `not found`, and a `kbs_store.status` otherwise.
+/// The host runs `kbs_publish` inside a transaction and rolls it back unless the result is 1.
+namespace kbs_sqlite_wasm
+
+pub const OK: i32 = 1
+pub const NOT_FOUND: i32 = -1
+
+/// Host functions must return -2 rather than throw, because an exception would skip Blood's cleanup.
+extern service HostSql {
+    fn exec(sql: [u8]) -> i32 = "kbs_sql_exec"
+    fn run(sql: [u8], a: [u8], b: [u8]) -> i32 = "kbs_sql_run"
+    /// Runs a query, keeps its value in the host, and returns the value's length.
+    fn get(sql: [u8], a: [u8]) -> i32 = "kbs_sql_get"
+    /// Copies the value kept by `get` into `out`.
+    fn take(mut out: [u8]) = "kbs_sql_take"
+}
+
+layer WasmSql: kbs_store.Sql needs { HostSql } {
+    fn exec(sql: str) fails { kbs_store.Failure } {
+        if HostSql.exec(sql) < 0 { fail kbs_store.Failure.Database }
+    }
+
+    fn run(sql: str, a: [u8], b: [u8]) -> u64 fails { kbs_store.Failure } {
+        let changed = HostSql.run(sql, a, b)
+        if changed < 0 { fail kbs_store.Failure.Database }
+        changed.to_u64()
+    }
+
+    fn get(sql: str, a: [u8]) -> Option<Vec<u8>> fails { kbs_store.Failure } {
+        let length = HostSql.get(sql, a)
+        if length == NOT_FOUND { return .None }
+        if length < 0 { fail kbs_store.Failure.Database }
+        let value: Vec<u8> = std.Vec.zeroed_u8(length.to_u64())
+        HostSql.take(mut value.view_of_mut())
+        .Some(value)
+    }
+}
+
+/// Writes a found value into `out` if it fits, and returns its full length either way.
+priv fn answer(found: Result<Option<Vec<u8>>, kbs_store.Failure>, mut out: [u8]) -> i32 {
+    match found {
+        .Ok(.Some(value)) => {
+            if value.len() <= out.len() { let _ = std.slice.copy_from(mut out, value) }
+            value.len().to_i32()
+        },
+        .Ok(.None) => NOT_FOUND,
+        .Err(e) => kbs_store.status(e),
+    }
+}
+
+@export("kbs_create_tables")
+pub fn create_tables() -> i32 {
+    provide { HostSql, WasmSql } {
+        match (try kbs_store.create_tables()) {
+            .Ok(_) => OK,
+            .Err(e) => kbs_store.status(e),
+        }
+    }
+}
+
+@export("kbs_read_root")
+pub fn read_root(name: [u8], mut out: [u8]) -> i32 {
+    provide { HostSql, WasmSql } { answer(try kbs_store.read_root(name), mut out) }
+}
+
+@export("kbs_read_block")
+pub fn read_block(hash: [u8], mut out: [u8]) -> i32 {
+    provide { HostSql, WasmSql } { answer(try kbs_store.read_block(hash), mut out) }
+}
+
+@export("kbs_publish")
+pub fn publish(name: [u8], expected: [u8], next: [u8], blocks: [u8]) -> i32 {
+    provide { HostSql, WasmSql } {
+        match (try kbs_store.publish(name, expected, next, blocks)) {
+            .Ok(_) => OK,
+            .Err(e) => kbs_store.status(e),
+        }
+    }
+}

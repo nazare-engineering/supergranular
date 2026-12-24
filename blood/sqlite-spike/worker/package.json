@@ -1,0 +1,13 @@
+{
+  "name": "kbs-sqlite-spike-worker",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.18.0",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.13.2",
+    "vitest": "5.1.2"
+  }
+}

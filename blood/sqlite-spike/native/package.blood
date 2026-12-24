@@ -1,0 +1,10 @@
+/// Runs `kbs_store` on a SQLite file through Blood's own `bsqlite`.
+Package {
+    name: "kbs_sqlite_native"
+    entry: "kbs_sqlite_native.main"
+    caps: [.Clock, .Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "kbs_store" }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

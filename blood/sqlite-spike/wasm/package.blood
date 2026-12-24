@@ -1,0 +1,10 @@
+/// `kbs_store` as a Wasm module. The host provides SQLite through the `kbs_sql_*` imports.
+Package {
+    name: "kbs_sqlite_wasm"
+    caps: []
+    deps: [Dep { name: "kbs_store" }]
+    ffi: Ffi {
+        symbols: ["kbs_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

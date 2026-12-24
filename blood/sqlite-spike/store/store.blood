@@ -1,0 +1,103 @@
+/// KBS block and root storage, written against a small SQL service so that the same code runs on
+/// `bsqlite` in a native program and on a Durable Object's SQLite through Wasm.
+///
+/// The tables match packages/storage/src/persistence-sqlite.ts, so both can open the same file.
+namespace kbs_store
+
+pub const HASH_LENGTH: u64 = 32
+priv const HASH_DOMAIN: [u8; 21] = b"KBS/storage/block/v2\x00"
+
+@derive(Copy, Eq, Show)
+pub enum Failure {
+    /// The database refused a statement. The host keeps the details.
+    Database,
+    /// The root has moved since the caller read it.
+    Conflict,
+    /// The new root names a block that isn't stored.
+    MissingBlock,
+    BadInput,
+    /// A stored block doesn't match its hash.
+    Corrupt,
+}
+
+/// Failures as C and Wasm hosts see them. -1 is `not found`, and 0 is reserved for traps.
+pub fn status(failure: Failure) -> i32 {
+    match failure {
+        .Database => -2,
+        .Conflict => -3,
+        .MissingBlock => -4,
+        .BadInput => -5,
+        .Corrupt => -6,
+    }
+}
+
+/// What KBS needs from SQLite. Every `?` binds a BLOB.
+pub service Sql {
+    fn exec(sql: str) fails { Failure }
+    /// Runs one statement and returns how many rows it changed.
+    fn run(sql: str, a: [u8], b: [u8]) -> u64 fails { Failure }
+    /// Returns the first column of the first row, which must be a BLOB.
+    fn get(sql: str, a: [u8]) -> Option<Vec<u8>> fails { Failure }
+}
+
+priv const SELECT_ROOT: str = "SELECT hash FROM roots WHERE name = CAST(? AS TEXT)"
+priv const SET_ROOT: str = "INSERT INTO roots(name, hash) VALUES (CAST(? AS TEXT), ?) ON CONFLICT(name) DO UPDATE SET hash = excluded.hash"
+priv const SELECT_BLOCK: str = "SELECT data FROM blocks WHERE hash = ?"
+priv const INSERT_BLOCK: str = "INSERT INTO blocks(hash, data) VALUES (?, ?) ON CONFLICT(hash) DO NOTHING"
+
+pub fn create_tables() needs { Sql } fails { Failure } {
+    Sql.exec("CREATE TABLE IF NOT EXISTS blocks (hash BLOB PRIMARY KEY NOT NULL, data BLOB NOT NULL) WITHOUT ROWID")?
+    Sql.exec("CREATE TABLE IF NOT EXISTS roots (name TEXT PRIMARY KEY NOT NULL, hash BLOB NOT NULL, FOREIGN KEY (hash) REFERENCES blocks(hash)) WITHOUT ROWID")?
+    Sql.exec("CREATE TABLE IF NOT EXISTS storage_metadata (key TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL) WITHOUT ROWID")?
+    Sql.exec("INSERT INTO storage_metadata(key, value) VALUES ('format-version', x'02') ON CONFLICT(key) DO NOTHING")?
+}
+
+pub fn block_hash(data: [u8]) -> [u8; 32] {
+    let out: [u8; 32] = [0u8; 32]
+    let h = std.crypto.Sha256.new()
+    h.update(HASH_DOMAIN)
+    h.update(data)
+    h.finish_into_wipe(mut out)
+    out
+}
+
+pub fn read_root(name: [u8]) -> Option<Vec<u8>> needs { Sql } fails { Failure } {
+    Sql.get(SELECT_ROOT, name)?
+}
+
+pub fn read_block(hash: [u8]) -> Option<Vec<u8>> needs { Sql } fails { Failure } {
+    if hash.len() != HASH_LENGTH { fail .BadInput }
+    let .Some(data) = Sql.get(SELECT_BLOCK, hash)? else { return .None }
+    let actual = block_hash(data)
+    if !std.bytes.eq(actual, hash) { fail .Corrupt }
+    .Some(data)
+}
+
+/// Saves `blocks` and moves the root `name` from `expected` to `next`.
+///
+/// Call this inside a transaction, and roll it back if this fails. An empty `expected` means the
+/// root doesn't exist yet. `blocks` repeats `u32 length || data`, big-endian, with no empty blocks.
+pub fn publish(name: [u8], expected: [u8], next: [u8], blocks: [u8]) needs { Sql } fails { Failure } {
+    if next.len() != HASH_LENGTH { fail .BadInput }
+    let unmoved = match read_root(name)? {
+        .Some(current) => std.bytes.eq(current, expected),
+        .None => expected.len() == 0,
+    }
+    if !unmoved { fail .Conflict }
+
+    let r = std.bytes.Reader.new(blocks)
+    while !r.is_empty() {
+        let .Some(length) = r.u32_be() else { fail .BadInput }
+        let start = r.pos()
+        if length == 0 || r.skip(length.to_u64()) is .None { fail .BadInput }
+        let end = r.pos()
+        let hash = block_hash(blocks[start..end])
+        if Sql.run(INSERT_BLOCK, hash, blocks[start..end])? == 0 {
+            let .Some(saved) = Sql.get(SELECT_BLOCK, hash)? else { fail .Corrupt }
+            if !std.bytes.eq(saved, blocks[start..end]) { fail .Corrupt }
+        }
+    }
+
+    if Sql.get(SELECT_BLOCK, next)? is .None { fail .MissingBlock }
+    let _ = Sql.run(SET_ROOT, name, next)?
+}

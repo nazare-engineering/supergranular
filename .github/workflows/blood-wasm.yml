@@ -9,6 +9,9 @@ on:
       - scripts/blood/**
 permissions:
   contents: read
+concurrency:
+  group: blood-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   wasm:
     runs-on: ubuntu-24.04
@@ -29,3 +32,28 @@ jobs:
           name: kbs-core-wasm
           path: blood/storage-core/dist/kbs-core.wasm
           if-no-files-found: error
+  sqlite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.13.0'
+      - run: scripts/blood/setup-linux.sh
+      - run: scripts/blood/build-sqlite-spike.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kbs-sqlite-spike
+          path: |
+            blood/sqlite-spike/dist
+            blood/sqlite-spike/**/package.lock
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Test natively on bsqlite, and as Wasm on Node's SQLite
+        run: node --test blood/sqlite-spike/node.test.mjs
+      - name: Test as Wasm in a Durable Object
+        working-directory: blood/sqlite-spike/worker
+        run: pnpm install --frozen-lockfile && pnpm test

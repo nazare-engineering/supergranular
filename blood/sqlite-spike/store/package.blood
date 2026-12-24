@@ -1,0 +1,5 @@
+/// KBS block and root storage over any SQLite. No files, network or C functions.
+Package {
+    name: "kbs_store"
+    caps: []
+}

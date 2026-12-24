@@ -1,0 +1,163 @@
+/// A small command-line program, so that tests can drive `kbs_store` on real files.
+///
+///     kbs-sqlite create DB
+///     kbs-sqlite root DB NAME
+///     kbs-sqlite block DB HASH OUTPUT_FILE
+///     kbs-sqlite publish DB NAME EXPECTED_HASH|- NEXT_HASH BLOCKS_FILE
+///
+/// Prints one line: `ok`, `none`, a hash, or `failed` and a `kbs_store.status` code.
+namespace kbs_sqlite_native
+
+/// `kbs_store.Sql` on a file. One connection, closed when the layer's scope ends.
+layer FileSql(path: str): kbs_store.Sql needs { std.sys.Fs, std.sys.Stdio } fails { kbs_store.Failure } {
+    let file: std.sync.Shared<std.sync.Mutex<bsqlite.Database>> = open_file(path)?
+    defer close_file(move file)
+
+    fn exec(sql: str) fails { kbs_store.Failure } {
+        match (try file_exec(file, sql)) {
+            .Ok(_) => (),
+            .Err(e) => fail refused(e),
+        }
+    }
+
+    fn run(sql: str, a: [u8], b: [u8]) -> u64 fails { kbs_store.Failure } {
+        match (try file_run(file, sql, a, b)) {
+            .Ok(changed) => changed,
+            .Err(e) => fail refused(e),
+        }
+    }
+
+    fn get(sql: str, a: [u8]) -> Option<Vec<u8>> fails { kbs_store.Failure } {
+        match move (try file_get(file, sql, a)) {
+            .Ok(value) => value,
+            .Err(e) => fail refused(e),
+        }
+    }
+}
+
+priv fn refused(e: bsqlite.Error) -> kbs_store.Failure needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("bsqlite: ${bsqlite.error_text(e)}")
+    kbs_store.Failure.Database
+}
+
+priv fn open_database(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db: bsqlite.Database = bsqlite.Database.open_rw(path)?
+    errdefer bsqlite.Database.close(move db)
+    for pragma in ["PRAGMA journal_mode = WAL", "PRAGMA synchronous = FULL", "PRAGMA foreign_keys = ON"] {
+        let _ = db.exec(pragma)?
+    }
+    move db
+}
+
+priv fn open_file(path: str) -> std.sync.Shared<std.sync.Mutex<bsqlite.Database>> needs { std.sys.Fs, std.sys.Stdio } fails { kbs_store.Failure } {
+    match move (try open_database(path)) {
+        .Ok(db) => std.sync.Shared.new_mutex<bsqlite.Database>(move db),
+        .Err(e) => fail refused(e),
+    }
+}
+
+priv fn close_file(move file: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>) needs { std.sys.Fs } {
+    std.sync.Shared.release_mutex_with<bsqlite.Database>(move file, |move db: bsqlite.Database| {
+        bsqlite.Database.close(move db)
+    })
+}
+
+priv fn file_exec(file: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>, sql: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    std.sync.Shared.with_mutex<bsqlite.Database, ()>(file, |mut db: bsqlite.Database| {
+        let _ = db.exec(sql)?
+    })?
+}
+
+priv fn file_run(file: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>, sql: str, a: [u8], b: [u8]) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let changed: i64 = std.sync.Shared.with_mutex<bsqlite.Database, i64>(file, |mut db: bsqlite.Database| -> i64 {
+        db.exec_params(sql, [bsqlite.OwnedVal.blob(a), bsqlite.OwnedVal.blob(b)])?
+    })?
+    changed.to_u64()
+}
+
+priv fn file_get(file: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>, sql: str, a: [u8]) -> Option<Vec<u8>> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows: bsqlite.RowSet = std.sync.Shared.with_mutex<bsqlite.Database, bsqlite.RowSet>(file, |mut db: bsqlite.Database| -> bsqlite.RowSet {
+        db.query_params(sql, [bsqlite.OwnedVal.blob(a)])?
+    })?
+    let .Some(cell) = rows.cell(0, 0) else { return .None }
+    let .Some(value) = cell.as_blob() else { fail bsqlite.Error.Mismatch }
+    .Some(value.to_vec())
+}
+
+/// Runs `kbs_store.publish` in one transaction, as a Durable Object host does with `transactionSync`.
+priv fn publish(name: [u8], expected: [u8], next: [u8], blocks: [u8]) needs { kbs_store.Sql } fails { kbs_store.Failure } {
+    kbs_store.Sql.exec("BEGIN IMMEDIATE")?
+    match (try kbs_store.publish(name, expected, next, blocks)) {
+        .Ok(_) => kbs_store.Sql.exec("COMMIT")?,
+        .Err(e) => {
+            kbs_store.Sql.exec("ROLLBACK")?
+            fail e
+        },
+    }
+}
+
+priv fn unhex(text: str) -> Vec<u8> fails { kbs_store.Failure } {
+    match move (try std.enc.hex_decode_vec(text)) {
+        .Ok(bytes) => bytes,
+        .Err(_) => fail kbs_store.Failure.BadInput,
+    }
+}
+
+priv fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { kbs_store.Failure } {
+    match move (try std.sys.Fs.read(path)) {
+        .Ok(bytes) => bytes,
+        .Err(_) => fail kbs_store.Failure.BadInput,
+    }
+}
+
+/// Runs one command and returns the line to print.
+priv fn command(args: Vec<str>) -> str needs { kbs_store.Sql, std.sys.Fs } fails { kbs_store.Failure } {
+    if args[0] == "create" && args.len() == 2 {
+        kbs_store.create_tables()?
+        return "ok"
+    }
+    if args[0] == "root" && args.len() == 3 {
+        let .Some(hash) = kbs_store.read_root(args[2])? else { return "none" }
+        return std.enc.hex_str(hash)
+    }
+    if args[0] == "block" && args.len() == 4 {
+        let hash = unhex(args[2])?
+        let .Some(data) = kbs_store.read_block(hash)? else { return "none" }
+        match (try std.sys.Fs.write(args[3], data)) {
+            .Ok(_) => return "ok",
+            .Err(_) => fail kbs_store.Failure.BadInput,
+        }
+    }
+    if args[0] == "publish" && args.len() == 6 {
+        let expected: Vec<u8> = if args[3] == "-" { [] } else { unhex(args[3])? }
+        let next = unhex(args[4])?
+        let blocks = read_file(args[5])?
+        publish(args[2], expected, next, blocks)?
+        return "ok"
+    }
+    fail kbs_store.Failure.BadInput
+}
+
+priv fn open_and_run(args: Vec<str>) -> str needs { std.sys.Fs, std.sys.Stdio } fails { kbs_store.Failure } {
+    provide { FileSql(args[1]) } { command(args)? }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+        let args = std.os.args()
+        if args.len() < 2 {
+            std.sys.Stdio.eprintln("usage: kbs-sqlite create|root|block|publish DB ...")
+            return 2
+        }
+        match move (try open_and_run(args)) {
+            .Ok(line) => {
+                std.sys.Stdio.println(line)
+                0
+            },
+            .Err(e) => {
+                std.sys.Stdio.println("failed ${kbs_store.status(e)}")
+                1
+            },
+        }
+    }
+}

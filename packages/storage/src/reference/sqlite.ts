@@ -1,5 +1,5 @@
+import type { Storage } from "../types.js";
 import { createStorageEngine } from "./engine.js";
-import type { Storage } from "./types.js";
 
 export interface OpenStorageOptions {
   readonly path: string;

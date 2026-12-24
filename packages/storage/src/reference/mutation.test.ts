@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { bytesToHex } from "../bytes.js";
+import type { Mutation } from "../types.js";
 import { decodeTreeNode } from "./binary.js";
-import { bytesToHex } from "./bytes.js";
 import { buildTree, mutateTree, scanTree } from "./prolly.js";
-import type { Mutation } from "./types.js";
 
 const key = (i: number) => Uint8Array.of(i >>> 8, i & 255);
 

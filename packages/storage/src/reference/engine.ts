@@ -1,26 +1,5 @@
-import {
-  decodeRevision,
-  encodeRevision,
-  type RevisionRecord,
-} from "./binary.js";
-import { bytesEqual, bytesToHex, compareBytes, copyBytes } from "./bytes.js";
-import { StorageException } from "./errors.js";
-import { hashBlock } from "./hash.js";
-import { decodePayload, encodePayload, payloadHash } from "./payload.js";
-import type {
-  Block,
-  GarbageCollectingPersistence,
-  SnapshotView,
-} from "./persistence.js";
-import {
-  buildTree,
-  collectTreeHashes,
-  diffInputs,
-  mutateTree,
-  replaceValue,
-  scanTree,
-  treeGet,
-} from "./prolly.js";
+import { bytesEqual, bytesToHex, compareBytes, copyBytes } from "../bytes.js";
+import { StorageException } from "../errors.js";
 import type {
   Bytes,
   Change,
@@ -39,7 +18,28 @@ import type {
   Snapshot,
   Storage,
   Value,
-} from "./types.js";
+} from "../types.js";
+import {
+  decodeRevision,
+  encodeRevision,
+  type RevisionRecord,
+} from "./binary.js";
+import { hashBlock } from "./hash.js";
+import { decodePayload, encodePayload, payloadHash } from "./payload.js";
+import type {
+  Block,
+  GarbageCollectingPersistence,
+  SnapshotView,
+} from "./persistence.js";
+import {
+  buildTree,
+  collectTreeHashes,
+  diffInputs,
+  mutateTree,
+  replaceValue,
+  scanTree,
+  treeGet,
+} from "./prolly.js";
 
 const HEAD_ROOT = "head";
 const MAX_U64 = 0xffff_ffff_ffff_ffffn;

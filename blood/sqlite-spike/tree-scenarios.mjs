@@ -1,12 +1,12 @@
 // Checks the Blood trees against packages/storage's TypeScript ones, on any host.
 // `open()` returns a store. Its methods may be async.
-import { encodePayload } from "../../packages/storage/dist/payload.js";
+import { encodePayload } from "../../packages/storage/dist/reference/payload.js";
 import {
   buildTree,
   diffInputs,
   mutateTree,
   scanTree,
-} from "../../packages/storage/dist/prolly.js";
+} from "../../packages/storage/dist/reference/prolly.js";
 
 const hex = (bytes) =>
   Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");

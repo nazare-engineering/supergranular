@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
+import type { Bytes, Hash } from "../types.js";
 import { FORMAT_VERSION } from "./format.js";
-import type { Bytes, Hash } from "./types.js";
 
 const DOMAIN = new TextEncoder().encode(
   `supergranular/storage/block/v${FORMAT_VERSION}\0`,

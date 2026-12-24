@@ -1,5 +1,3 @@
-import { createStorageEngine } from "./engine.js";
-import { MemoryPersistence } from "./persistence-memory.js";
 import type {
   Change,
   CommitOutcome,
@@ -11,7 +9,9 @@ import type {
   RevisionInfo,
   Snapshot,
   Storage,
-} from "./types.js";
+} from "../types.js";
+import { createStorageEngine } from "./engine.js";
+import { MemoryPersistence } from "./persistence-memory.js";
 
 export interface MemoryStorageOptions {
   readonly clock?: () => bigint;

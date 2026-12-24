@@ -4,7 +4,7 @@ Standalone pnpm workspace for Supergranular packages.
 
 ## Packages
 
-- `@supergranular/storage` — versioned binary KV semantics and in-memory reference implementation
+- `@supergranular/storage` — versioned key-value storage on SQLite, for Node and Cloudflare Durable Objects
 - `@supergranular/graph` — graph primitives
 - `@supergranular/compute` — computation primitives
 
@@ -35,4 +35,4 @@ Do not import from package `src/` directories.
 
 ## Storage status
 
-`@supergranular/storage` v0.1 implements immutable revisions, snapshots, optimistic commits, scans, history, diffs, stable binary blocks, deterministic Prolly Trees, in-memory and SQLite persistence, defensive byte ownership, typed errors, retention, and garbage collection.
+`@supergranular/storage` is in alpha. Its engine is written in Blood and runs as WebAssembly. It implements immutable revisions, snapshots, optimistic commits, scans, history, diffs, stable binary blocks, deterministic Prolly Trees, in-memory, SQLite file and Durable Object storage, defensive byte ownership, typed errors, retention, and garbage collection.

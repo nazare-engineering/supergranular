@@ -1,7 +1,7 @@
 {
   "name": "@supergranular/storage",
-  "version": "0.1.0-alpha.1",
-  "description": "Storage interfaces and implementations for Supergranular.",
+  "version": "0.1.0-alpha.2",
+  "description": "Embedded, versioned key-value storage on SQLite, for Node and Cloudflare Durable Objects.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -18,6 +18,8 @@
     "dist/**/*.js",
     "dist/**/*.js.map",
     "src/**/*.ts",
+    "wasm/storage.wasm",
+    "!**/reference/**",
     "!src/**/*.test.ts",
     "CHANGELOG.md"
   ],
@@ -31,13 +33,17 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./cloudflare": {
+      "types": "./dist/cloudflare.d.ts",
+      "import": "./dist/cloudflare.js"
     }
   },
   "scripts": {
     "build": "tsc --build",
     "clean": "tsc --build --clean",
     "dev": "tsc --build --watch --preserveWatchOutput",
-    "test": "node -e \"require('node:fs').rmSync('dist-test',{recursive:true,force:true})\" && tsc --project tsconfig.test.json --pretty false && node --test \"dist-test/**/*.test.js\"",
+    "test": "node -e \"require('node:fs').rmSync('dist-test',{recursive:true,force:true})\" && tsc --project tsconfig.test.json --pretty false && node --test \"dist-test/**/*.test.js\" && node --import ./use-reference.mjs --test \"dist-test/*.test.js\"",
     "typecheck": "tsc --build --pretty false && tsc --project tsconfig.test.json --pretty false",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc --build"
   },

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { encodeKey, encodeUtf8 } from "./bytes.js";
+import { encodeKey, encodeUtf8 } from "../bytes.js";
 import { createStorageEngine } from "./engine.js";
 import { MemoryPersistence } from "./persistence-memory.js";
 

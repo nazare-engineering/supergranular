@@ -1,6 +1,7 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { bytesEqual, bytesToHex, copyBytes } from "./bytes.js";
-import { StorageException } from "./errors.js";
+import { bytesEqual, bytesToHex, copyBytes } from "../bytes.js";
+import { StorageException } from "../errors.js";
+import type { Bytes, Hash } from "../types.js";
 import { FORMAT_VERSION } from "./format.js";
 import type {
   GarbageCollectingPersistence,
@@ -8,7 +9,6 @@ import type {
   RootReference,
   SnapshotView,
 } from "./persistence.js";
-import type { Bytes, Hash } from "./types.js";
 
 const FORMAT_MARKER = Uint8Array.of(FORMAT_VERSION);
 

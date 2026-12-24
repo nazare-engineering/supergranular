@@ -12,28 +12,30 @@ import { cpus, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { bytesEqual } from "../../packages/storage/dist/bytes.js";
-import { hashBlock } from "../../packages/storage/dist/hash.js";
+import { loadModule } from "../../packages/storage/dist/node.js";
+import { hashBlock } from "../../packages/storage/dist/reference/hash.js";
 import {
   decodePayload,
   encodePayload,
   payloadHash,
-} from "../../packages/storage/dist/payload.js";
-import { SqlitePersistence } from "../../packages/storage/dist/persistence-sqlite.js";
+} from "../../packages/storage/dist/reference/payload.js";
+import { SqlitePersistence } from "../../packages/storage/dist/reference/persistence-sqlite.js";
 import {
   buildTree,
   mutateTree,
   replaceValue,
   scanTree,
   treeGet,
-} from "../../packages/storage/dist/prolly.js";
-import { createStore, frameEdits } from "./host.mjs";
+} from "../../packages/storage/dist/reference/prolly.js";
+import {
+  frameEdits,
+  WasmEngine,
+} from "../../packages/storage/dist/wasm-engine.js";
 
 const ENTRIES = 10_000;
 const RUNS = 5;
 const dist = new URL("./dist/", import.meta.url);
-const module = new WebAssembly.Module(
-  readFileSync(new URL("supergranular-sqlite.wasm", dist)),
-);
+const module = loadModule();
 
 const encoder = new TextEncoder();
 const hex = (bytes) => Buffer.from(bytes).toString("hex");
@@ -126,7 +128,7 @@ function typescript(readBlock, publish) {
 }
 
 function wasm(sql, transaction) {
-  const store = createStore(module, sql, transaction);
+  const store = new WasmEngine(module, sql, transaction);
   store.createTables();
   return {
     apply(root, edits) {
@@ -134,7 +136,7 @@ function wasm(sql, transaction) {
       assert.notEqual(typeof next, "string", next);
       return next;
     },
-    get: store.get,
+    get: (root, key) => store.get(root, key),
     scan: (root, lower) => store.scan(root, { lower, limit: 100 }),
   };
 }

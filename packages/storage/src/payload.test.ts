@@ -3,9 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createStorageEngine } from "./engine.js";
 import { openStorage } from "./index.js";
-import { SqlitePersistence } from "./persistence-sqlite.js";
+import { createStorageEngine } from "./reference/engine.js";
+import { SqlitePersistence } from "./reference/persistence-sqlite.js";
 import type { Mutation, Storage } from "./types.js";
 
 async function apply(store: Storage, mutations: readonly Mutation[]) {

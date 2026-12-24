@@ -1,12 +1,12 @@
-import { bytesEqual, bytesToHex, copyBytes } from "./bytes.js";
-import { StorageException } from "./errors.js";
+import { bytesEqual, bytesToHex, copyBytes } from "../bytes.js";
+import { StorageException } from "../errors.js";
+import type { Bytes, Hash } from "../types.js";
 import type {
   Block,
   GarbageCollectingPersistence,
   Publication,
   RootReference,
 } from "./persistence.js";
-import type { Bytes, Hash } from "./types.js";
 
 export class MemoryPersistence implements GarbageCollectingPersistence {
   #blocks = new Map<string, Bytes>();

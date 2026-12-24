@@ -1,21 +1,19 @@
 import { DurableObject } from "cloudflare:workers";
-import module from "../../dist/supergranular-sqlite.wasm";
+import { openStorage } from "../../../../packages/storage/dist/cloudflare.js";
+import { openDatabase } from "../../../../packages/storage/dist/cloudflare-database.js";
+import { WasmEngine } from "../../../../packages/storage/dist/wasm-engine.js";
+import module from "../../../../packages/storage/wasm/storage.wasm";
 import { withEngine } from "../../engine-scenarios.mjs";
-import { createStore } from "../../host.mjs";
-import { createStorage } from "../../storage.mjs";
-import { openDatabase } from "./database.js";
 
 /** One Supergranular store. Blood runs as Wasm inside the object and uses its built-in SQLite. */
 export class SupergranularStore extends DurableObject {
   #store;
-  #database;
 
   constructor(ctx, env) {
     super(ctx, env);
-    this.#database = openDatabase(ctx.storage);
-    const { sql, transaction } = this.#database;
+    const { sql, transaction } = openDatabase(ctx.storage);
     this.#store = withEngine(
-      createStore(module, sql, transaction),
+      new WasmEngine(module, sql, transaction),
       transaction,
     );
     this.#store.createTables();
@@ -23,7 +21,7 @@ export class SupergranularStore extends DurableObject {
 
   /** The `Storage` interface, for code inside the object. */
   openStorage(options) {
-    return createStorage(module, this.#database, options);
+    return openStorage(this.ctx.storage, options);
   }
 
   openHead(timestamp) {

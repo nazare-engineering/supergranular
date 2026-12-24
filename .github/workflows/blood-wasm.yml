@@ -5,7 +5,7 @@ on:
       - .github/workflows/blood-wasm.yml
       - blood/**
       - conformance/storage/**
-      - packages/storage/src/**
+      - packages/storage/**
       - scripts/blood/**
 permissions:
   contents: read
@@ -50,19 +50,24 @@ jobs:
           path: |
             blood/sqlite-spike/dist
             blood/sqlite-spike/**/package.lock
+      - uses: actions/upload-artifact@v4
+        with:
+          name: storage-wasm
+          path: packages/storage/wasm/storage.wasm
+          if-no-files-found: error
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - name: Test natively on bsqlite, and as Wasm on Node's SQLite
         run: node --test blood/sqlite-spike/node.test.mjs
-      - name: Run the storage package's own tests on the Blood engine
-        run: |
-          pnpm --filter @supergranular/storage exec tsc --project tsconfig.test.json
-          cd packages/storage/dist-test
-          node --import ../../../blood/sqlite-spike/use-blood.mjs --test \
-            memory.test.js sqlite.test.js retention.test.js payload.test.js
+      - name: Test the storage package
+        run: pnpm --filter @supergranular/storage test
       - name: Test as Wasm in a Durable Object
         working-directory: blood/sqlite-spike/worker
         run: pnpm install --frozen-lockfile && pnpm test
       - name: Compare speeds
         shell: bash # Fails if the benchmark does, not only if `tee` does.
         run: node blood/sqlite-spike/benchmark.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Check that the committed Wasm module is up to date
+        run: |
+          git diff --exit-code --stat -- packages/storage/wasm ||
+            { echo "::error::Commit packages/storage/wasm/storage.wasm from this run's artifact."; exit 1; }

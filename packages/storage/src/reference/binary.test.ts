@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { bytesToHex } from "../bytes.js";
 import {
   decodeRevision,
   decodeTreeNode,
@@ -8,7 +9,6 @@ import {
   encodeLeaf,
   encodeRevision,
 } from "./binary.js";
-import { bytesToHex } from "./bytes.js";
 import { hashBlock } from "./hash.js";
 import { decodePayload, encodePayload } from "./payload.js";
 
@@ -32,7 +32,7 @@ interface Fixtures {
 test("stable v2 block vectors", async () => {
   const fixtures = JSON.parse(
     await readFile(
-      new URL("../../../conformance/storage/v2.json", import.meta.url),
+      new URL("../../../../conformance/storage/v2.json", import.meta.url),
       "utf8",
     ),
   ) as Fixtures;

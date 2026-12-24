@@ -11,9 +11,11 @@ Embedded, versioned byte-key/byte-value storage for Supergranular.
 npm install @supergranular/storage@alpha
 ```
 
-It needs Node 24 or later, has no dependencies, and is an ES module. It uses Node's built-in SQLite.
+It has no dependencies and is an ES module. It runs on Node 24 or later, with Node's built-in SQLite, and in
+Cloudflare Durable Objects. The engine is written in [Blood](https://blood-lang.org) and included as
+WebAssembly, so you don't need Blood.
 
-## v0.1 capabilities
+## Capabilities
 
 - Binary keys and values
 - Unsigned lexicographic key ordering
@@ -28,8 +30,9 @@ It needs Node 24 or later, has no dependencies, and is an ES module. It uses Nod
 - SHA-256 content addressing
 - Deterministic content-defined Prolly Tree chunking
 - Structural sharing between revisions
-- In-memory persistence for tests
-- SQLite persistence with WAL, full synchronous durability, foreign keys, and atomic publication
+- In-memory storage for tests
+- SQLite files with WAL, full synchronous durability, foreign keys, and atomic publication
+- Cloudflare Durable Objects
 - Configurable revision retention and atomic mark/sweep garbage collection
 
 ## In-memory example
@@ -74,6 +77,32 @@ const storage = await openStorage({ path: "./knowledge.sqlite" });
 await storage.close();
 ```
 
+## Cloudflare example
+
+```typescript
+import { DurableObject } from "cloudflare:workers";
+import { decodeUtf8, encodeKey, openStorage } from "@supergranular/storage/cloudflare";
+
+export class Knowledge extends DurableObject {
+  #storage = openStorage(this.ctx.storage);
+
+  async read(key: string) {
+    const snapshot = await this.#storage.snapshot();
+    try {
+      const value = await snapshot.get(encodeKey(key));
+      return value && decodeUtf8(value);
+    } finally {
+      snapshot.close();
+    }
+  }
+}
+```
+
+The class must use SQLite, so list it under `new_sqlite_classes` in your Wrangler configuration. Each object
+is one store. Open it once per object, because garbage collection only knows about snapshots of the storage
+it's called on. Reads are fastest from code inside the same object, because each call to an object is a
+network trip.
+
 ## Retention and garbage collection
 
 ```typescript
@@ -89,7 +118,7 @@ await storage.collectGarbage({
 
 An open snapshot remains readable even if another connection prunes its revision. A new request for that revision then fails with `revision-not-found`. Call `snapshot.close()` in `finally` when finished; closing the store also releases its snapshots. Operations on a released snapshot fail with `closed`.
 
-Each file-backed SQLite snapshot holds a separate read-only WAL transaction. Keep snapshots short-lived: a long-running reader can delay checkpoint reclamation. In memory, readers keep references to immutable blocks; pruning swaps out the live block map. An open snapshot is **not** a durable pin across restarts. `history()` and `diff()` hold their own read view until iteration finishes, the iterator is returned, or the store closes.
+Each snapshot of a SQLite file holds a separate read-only WAL transaction. Keep snapshots short-lived: a long-running reader can delay checkpoint reclamation. In memory and in a Durable Object, garbage collection keeps the blocks that open snapshots read. An open snapshot is **not** a durable pin across restarts. `history()` and `diff()` hold their own read view until iteration finishes, the iterator is returned, or the store closes.
 
 ## Format documentation
 

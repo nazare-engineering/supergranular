@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0-alpha.2
+
+- The engine is now written in Blood and included as WebAssembly. The `Storage` interface is the same, and
+  files from alpha.1 still open.
+- New: `@supergranular/storage/cloudflare` stores data in a Durable Object's own SQLite.
+- Appending keys is faster.
+- Removed `MemoryPersistence` and the `Persistence` interfaces. The engine only works with SQLite.
+
+Known limits:
+
+- A commit does all its work inside SQLite's write transaction, so other processes wait longer to write.
+- `diff` holds all its changes in memory.
+
 ## 0.1.0-alpha.1
 
 The first alpha release.

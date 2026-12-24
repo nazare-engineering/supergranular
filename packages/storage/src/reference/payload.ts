@@ -1,8 +1,8 @@
-import { StorageException } from "./errors.js";
+import { StorageException } from "../errors.js";
+import type { Bytes, Hash, Value } from "../types.js";
 import { BLOCK_MAGIC } from "./format.js";
 import { hashBlock } from "./hash.js";
 import type { Block } from "./persistence.js";
-import type { Bytes, Hash, Value } from "./types.js";
 
 const THRESHOLD = 64 * 1024;
 // A distinct block type prevents payloads from aliasing revision/tree blocks.

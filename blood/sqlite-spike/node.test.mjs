@@ -13,20 +13,25 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, test } from "node:test";
 import { bytesEqual } from "../../packages/storage/dist/bytes.js";
-import { openStorage as openTypeScript } from "../../packages/storage/dist/index.js";
-import { SqlitePersistence } from "../../packages/storage/dist/persistence-sqlite.js";
-import { engineScenarios, withEngine } from "./engine-scenarios.mjs";
 import {
-  createStore,
+  createMemoryStorage,
+  loadModule,
+  openDatabase,
+  openStorage,
+} from "../../packages/storage/dist/node.js";
+import { openStorage as openTypeScript } from "../../packages/storage/dist/reference/index.js";
+import { SqlitePersistence } from "../../packages/storage/dist/reference/persistence-sqlite.js";
+import { createStorage } from "../../packages/storage/dist/storage.js";
+import {
   frameBlocks,
   frameEdits,
   parseChanges,
   parseEntries,
   parseHistory,
-} from "./host.mjs";
-import { createMemoryStorage, openDatabase, openStorage } from "./node.mjs";
+  WasmEngine,
+} from "../../packages/storage/dist/wasm-engine.js";
+import { engineScenarios, withEngine } from "./engine-scenarios.mjs";
 import { blockHash, patternBlock, scenarios } from "./scenarios.mjs";
-import { createStorage } from "./storage.mjs";
 import { matchesTypeScript } from "./storage-scenarios.mjs";
 import { treeScenarios } from "./tree-scenarios.mjs";
 
@@ -166,7 +171,7 @@ function nativeStore(directory) {
 
 function wasmStore(module, path) {
   const { sql, transaction, close } = openDatabase(path);
-  const store = createStore(module, sql, transaction);
+  const store = new WasmEngine(module, sql, transaction);
   store.createTables();
   return { store: withEngine(store, transaction), close };
 }
@@ -262,9 +267,7 @@ describe("native program on bsqlite", { skip: !runs(program) }, () => {
   });
 });
 
-const module = new WebAssembly.Module(
-  readFileSync(new URL("supergranular-sqlite.wasm", dist)),
-);
+const module = loadModule();
 
 describe("Wasm on Node's SQLite", () => {
   test("imports only the four SQL functions", () => {

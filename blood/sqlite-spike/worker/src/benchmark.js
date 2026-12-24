@@ -4,9 +4,7 @@
 // times its calls instead. Those times include the trip to the object and, for writes, the wait until
 // Cloudflare has saved them.
 import { DurableObject } from "cloudflare:workers";
-import module from "../../dist/supergranular-sqlite.wasm";
-import { createStorage } from "../../storage.mjs";
-import { openDatabase } from "./database.js";
+import { openStorage } from "../../../../packages/storage/dist/cloudflare.js";
 
 const ENTRIES = 10_000;
 const encoder = new TextEncoder();
@@ -25,14 +23,21 @@ async function count(values) {
 
 /** Each method returns the rows it used, and what the Worker needs to check the result. */
 export class BenchmarkStore extends DurableObject {
-  #database;
   #storage;
-  #last = { rowsRead: 0, rowsWritten: 0 };
+  #cursors = []; // Since the last report.
 
   constructor(ctx, env) {
     super(ctx, env);
-    this.#database = openDatabase(ctx.storage);
-    this.#storage = createStorage(module, this.#database);
+    this.#storage = openStorage({
+      sql: {
+        exec: (...args) => {
+          const cursor = ctx.storage.sql.exec(...args);
+          this.#cursors.push(cursor);
+          return cursor;
+        },
+      },
+      transactionSync: (body) => ctx.storage.transactionSync(body),
+    });
   }
 
   ping() {
@@ -110,13 +115,13 @@ export class BenchmarkStore extends DurableObject {
 
   /** The rows used since the last report. */
   #report(found) {
-    const { rowsRead, rowsWritten } = this.#database.usage;
-    const last = this.#last;
-    this.#last = { rowsRead, rowsWritten };
+    const cursors = this.#cursors;
+    this.#cursors = [];
+    const sum = (field) => cursors.reduce((n, cursor) => n + cursor[field], 0);
     return {
       found,
-      rowsRead: rowsRead - last.rowsRead,
-      rowsWritten: rowsWritten - last.rowsWritten,
+      rowsRead: sum("rowsRead"),
+      rowsWritten: sum("rowsWritten"),
       bytes: this.ctx.storage.sql.databaseSize,
     };
   }

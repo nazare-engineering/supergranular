@@ -5,18 +5,18 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { bytesEqual } from "./bytes.js";
-import { createStorageEngine } from "./engine.js";
 import {
   createMemoryStorage,
   openStorage,
   type Storage,
   StorageException,
 } from "./index.js";
-import { encodePayload } from "./payload.js";
-import type { SnapshotView } from "./persistence.js";
-import { MemoryPersistence } from "./persistence-memory.js";
-import { SqlitePersistence } from "./persistence-sqlite.js";
-import { buildTree } from "./prolly.js";
+import { createStorageEngine } from "./reference/engine.js";
+import { encodePayload } from "./reference/payload.js";
+import type { SnapshotView } from "./reference/persistence.js";
+import { MemoryPersistence } from "./reference/persistence-memory.js";
+import { SqlitePersistence } from "./reference/persistence-sqlite.js";
+import { buildTree } from "./reference/prolly.js";
 import type { Hash } from "./types.js";
 
 const byte = Uint8Array.of.bind(Uint8Array);

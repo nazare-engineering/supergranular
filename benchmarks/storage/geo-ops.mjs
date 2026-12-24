@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createStorageEngine } from "../../packages/storage/dist/engine.js";
 import {
   encodeKey,
   openStorage,
   prefixRange,
 } from "../../packages/storage/dist/index.js";
-import { SqlitePersistence } from "../../packages/storage/dist/persistence-sqlite.js";
+import { createStorageEngine } from "../../packages/storage/dist/reference/engine.js";
+import { SqlitePersistence } from "../../packages/storage/dist/reference/persistence-sqlite.js";
 import { replayRawSqlite } from "./raw-sqlite.mjs";
 
 const runs = Number(process.argv[2] ?? 3);

@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { encodeLeaf } from "../../packages/storage/dist/binary.js";
 import { compareBytes } from "../../packages/storage/dist/bytes.js";
-import { hashBlock } from "../../packages/storage/dist/hash.js";
+import { encodeLeaf } from "../../packages/storage/dist/reference/binary.js";
+import { hashBlock } from "../../packages/storage/dist/reference/hash.js";
 import { loadCore } from "./host.mjs";
 
 const wasm = await readFile(

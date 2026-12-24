@@ -1,6 +1,6 @@
-// Checks storage.mjs against @supergranular/storage, through the public `Storage` interface.
-import { createStorageEngine } from "../../packages/storage/dist/engine.js";
-import { MemoryPersistence } from "../../packages/storage/dist/persistence-memory.js";
+// Compares the Blood engine with the TypeScript one, through the public `Storage` interface.
+import { createStorageEngine } from "../../packages/storage/dist/reference/engine.js";
+import { MemoryPersistence } from "../../packages/storage/dist/reference/persistence-memory.js";
 import { randomizer } from "./tree-scenarios.mjs";
 
 const hex = (bytes) =>

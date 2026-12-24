@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks blood/sqlite-spike, then builds its native program and its Wasm module.
+# Checks blood/sqlite-spike, then builds its native program and the Wasm module that
+# packages/storage ships.
 # Run setup-linux.sh first.
 set -euo pipefail
 
@@ -14,6 +15,6 @@ mkdir -p dist
 failed=0
 "$blood" check || failed=1
 "$blood" build supergranular_sqlite_native.main -o dist/supergranular-sqlite || failed=1
-"$blood" build supergranular_sqlite_wasm --emit cdylib --target wasm32-unknown-unknown -o dist/supergranular-sqlite.wasm || failed=1
-ls -l dist
+"$blood" build supergranular_sqlite_wasm --emit cdylib --target wasm32-unknown-unknown -o ../../packages/storage/wasm/storage.wasm || failed=1
+ls -l dist ../../packages/storage/wasm
 exit "$failed"

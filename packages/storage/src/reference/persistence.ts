@@ -1,4 +1,4 @@
-import type { Bytes, Hash } from "./types.js";
+import type { Bytes, Hash } from "../types.js";
 
 export interface Block {
   readonly hash: Hash;

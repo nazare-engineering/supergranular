@@ -1,8 +1,8 @@
 // Checks the Blood engine against packages/storage's TypeScript one, on any host. `open()` returns a
 // store whose `openHead`, `commit`, `history` and `collectGarbage` return a failure as a string.
-import { createStorageEngine } from "../../packages/storage/dist/engine.js";
-import { MemoryPersistence } from "../../packages/storage/dist/persistence-memory.js";
-import { StoreFailure } from "./host.mjs";
+import { createStorageEngine } from "../../packages/storage/dist/reference/engine.js";
+import { MemoryPersistence } from "../../packages/storage/dist/reference/persistence-memory.js";
+import { EngineError } from "../../packages/storage/dist/wasm-engine.js";
 import { randomizer } from "./tree-scenarios.mjs";
 
 const hex = (bytes) =>
@@ -13,13 +13,13 @@ function same(actual, expected, what) {
     throw new Error(`${what}: expected ${expected}, got ${actual}`);
 }
 
-/** Adds the four methods to a store from `createStore`. */
+/** Adds the four methods to a store from `WasmEngine`. */
 export function withEngine(store, transaction) {
   const attempt = (body) => {
     try {
       return body();
     } catch (error) {
-      if (error instanceof StoreFailure && !error.cause) return error.message;
+      if (error instanceof EngineError && !error.cause) return error.message;
       throw error;
     }
   };
@@ -32,7 +32,11 @@ export function withEngine(store, transaction) {
       return result;
     });
   return {
-    ...store,
+    ...Object.fromEntries(
+      ["createTables", "readRoot", "readBlock", "publish", "apply"]
+        .concat(["get", "scan", "diff"])
+        .map((name) => [name, (...args) => store[name](...args)]),
+    ),
     openHead: (timestamp) => write(() => store.open(timestamp)),
     commit: (...args) => write(() => store.commit(...args)),
     history: (...args) => attempt(() => store.history(...args)),

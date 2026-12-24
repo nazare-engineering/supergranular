@@ -3,7 +3,7 @@
 Tests whether one Blood storage package can run both as a native program and inside a Durable
 Object. It has the whole `@supergranular/storage` engine: blocks, trees, revisions, commits, history, diffs,
 snapshots and garbage collection. Files and revision ids are the same as TypeScript's.
-`packages/storage` still uses its TypeScript engine.
+`packages/storage` ships the Wasm build. Its TypeScript engine, in `src/reference/`, is only for comparison.
 
 > **Warning:** don't open a file with the native program while anything that uses real SQLite has it
 > open, such as Node, the TypeScript engine or `sqlite3`. A bug in `bsqlite` 0.0.22 can then lose a saved
@@ -14,19 +14,15 @@ snapshots and garbage collection. Files and revision ids are the same as TypeScr
 | Path | What it is |
 |---|---|
 | `store/` | The shared Supergranular code. It reaches SQLite only through its `Sql` service |
-| `store/tree.blood` | The tree code, ported from `packages/storage/src/prolly.ts` |
+| `store/tree.blood` | The tree code, ported from `packages/storage/src/reference/prolly.ts` |
 | `store/engine.blood` | Revisions, commits, history and garbage collection, ported from `engine.ts` |
 | `native/` | A command-line program that runs `store` on a file with `bsqlite`, Blood's own SQLite |
 | `wasm/` | `store` as Wasm. It imports four SQL functions from its host |
-| `host.mjs` | Connects the Wasm module to Node's or a Durable Object's SQLite |
-| `storage.mjs` | The `Storage` interface of `@supergranular/storage`, on top of `host.mjs` |
-| `node.mjs` | `openStorage` and `createMemoryStorage` for Node |
 | `worker/` | The Durable Object and its tests |
 | `scenarios.mjs` | The checks that every host must pass |
 | `tree-scenarios.mjs` | More of them, comparing trees with the TypeScript ones |
 | `engine-scenarios.mjs` | Compares revisions, history and garbage collection with TypeScript |
 | `storage-scenarios.mjs` | Compares the `Storage` interface with TypeScript |
-| `use-blood.mjs` | Runs `@supergranular/storage`'s own tests on this engine |
 | `benchmark.mjs` | Times the same tree operations on every host |
 
 The Wasm build doesn't use `bsqlite`: in Wasm, that package has no durable storage. Each host starts
@@ -55,14 +51,15 @@ scripts/blood/setup-linux.sh
 scripts/blood/build-sqlite-spike.sh
 ```
 
-On a Mac, download the Wasm module from CI. The native tests are skipped there.
+The Wasm module is committed as `packages/storage/wasm/storage.wasm`. CI fails if it doesn't match the Blood
+code. After changing that code, push, then commit the module that CI built:
 
 ```sh
-rm -rf blood/sqlite-spike/dist
-gh run download RUN_ID -n supergranular-sqlite-spike -D blood/sqlite-spike
+rm packages/storage/wasm/storage.wasm
+gh run download RUN_ID -n storage-wasm -D packages/storage/wasm
 ```
 
-Then, from the repository root:
+To test, from the repository root (a Mac skips the native tests):
 
 ```sh
 pnpm install && pnpm build
@@ -70,15 +67,8 @@ node --test blood/sqlite-spike/node.test.mjs
 cd blood/sqlite-spike/worker && pnpm install && pnpm test
 ```
 
-To run the storage package's own tests on this engine:
-
-```sh
-cd packages/storage && pnpm exec tsc --project tsconfig.test.json && cd dist-test
-node --import ../../../blood/sqlite-spike/use-blood.mjs --test \
-  memory.test.js sqlite.test.js retention.test.js payload.test.js
-```
-
-In those files, parts that import TypeScript internals, such as `./engine.js`, still test TypeScript.
+`pnpm --filter @supergranular/storage test` runs the package's own tests on this engine, and those that use
+only the public interface on the TypeScript engine too.
 
 `node blood/sqlite-spike/benchmark.mjs` compares speeds. CI adds its own table, which includes the
 native program, to each run's summary.

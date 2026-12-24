@@ -1,14 +1,21 @@
+import { bytesEqual, compareBytes, copyBytes } from "../bytes.js";
+import { StorageException } from "../errors.js";
+import type {
+  Bytes,
+  Entry,
+  Hash,
+  KeyRange,
+  Mutation,
+  Value,
+} from "../types.js";
 import {
   type ChildReference,
   decodeTreeNode,
   encodeInternal,
   encodeLeaf,
 } from "./binary.js";
-import { bytesEqual, compareBytes, copyBytes } from "./bytes.js";
-import { StorageException } from "./errors.js";
 import { hashBlock } from "./hash.js";
 import type { Block } from "./persistence.js";
-import type { Bytes, Entry, Hash, KeyRange, Mutation, Value } from "./types.js";
 
 const LEAF_MINIMUM = 16;
 const LEAF_MAXIMUM = 64;

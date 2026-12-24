@@ -1,7 +1,9 @@
 export * from "./bytes.js";
 export * from "./errors.js";
-export * from "./memory.js";
-export * from "./persistence.js";
-export * from "./persistence-memory.js";
-export * from "./sqlite.js";
+export {
+  createMemoryStorage,
+  type MemoryStorageOptions,
+  type OpenStorageOptions,
+  openStorage,
+} from "./node.js";
 export * from "./types.js";

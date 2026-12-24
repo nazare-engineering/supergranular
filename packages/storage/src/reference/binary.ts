@@ -1,7 +1,7 @@
-import { compareBytes } from "./bytes.js";
-import { StorageException } from "./errors.js";
+import { compareBytes } from "../bytes.js";
+import { StorageException } from "../errors.js";
+import type { Bytes, Entry, Hash, RevisionId } from "../types.js";
 import { BLOCK_MAGIC as MAGIC } from "./format.js";
-import type { Bytes, Entry, Hash, RevisionId } from "./types.js";
 
 const LEAF = 1;
 const INTERNAL = 2;

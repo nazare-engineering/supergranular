@@ -52,5 +52,7 @@ blood_job=$!
 wait "$llvm_job"
 wait "$blood_job"
 
-"$target/blood" --version
+mkdir -p "$HOME/.local/bin"
+ln -sfn "$target/blood" "$HOME/.local/bin/blood"
+"$HOME/.local/bin/blood" --version
 "/usr/bin/clang-$llvm" --version | head -1

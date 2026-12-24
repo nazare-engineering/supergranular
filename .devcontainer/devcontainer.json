@@ -7,6 +7,11 @@
       "pnpmVersion": "12.18.0"
     }
   },
-  "hostRequirements": { "cpus": 4, "memory": "8gb" },
+  "hostRequirements": { "cpus": 2, "memory": "8gb" },
+  "remoteEnv": {
+    "PATH": "/home/vscode/.local/bin:${containerEnv:PATH}",
+    "BLOOD_CC": "/usr/bin/clang-23",
+    "BLOOD_WASM_LD": "/usr/bin/wasm-ld-23"
+  },
   "postCreateCommand": "scripts/blood/setup-linux.sh && pnpm install --frozen-lockfile && pnpm build"
 }

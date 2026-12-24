@@ -17,4 +17,4 @@ gh run download "$(gh run list --workflow blood-wasm.yml --branch "$(git branch 
 pnpm build && pnpm test:wasm
 ```
 
-To change the Blood version, update `package.blood` and both files in `scripts/blood/`, including the SHA-256.
+To change the Blood version, update `package.blood` and `scripts/blood/setup-linux.sh`, including the SHA-256.

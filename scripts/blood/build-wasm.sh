@@ -4,7 +4,7 @@ set -euo pipefail
 
 export BLOOD_CC=/usr/bin/clang-23
 export BLOOD_WASM_LD=/usr/bin/wasm-ld-23
-blood="$HOME/.local/blood-0.0.22/blood"
+blood="$HOME/.local/bin/blood"
 
 cd "$(dirname "$0")/../../blood/storage-core"
 "$blood" check

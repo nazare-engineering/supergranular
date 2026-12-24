@@ -1,39 +1,45 @@
 # Supergranular
 
-Standalone pnpm workspace for Supergranular packages.
+A framework for building intelligent software.
+
+Supergranular brings versioned state, graph primitives, and computation together. Its goal is to make sophisticated AI-native applications possible with less code, fewer concepts, and fewer responsibilities for developers.
 
 ## Packages
 
-- `@supergranular/storage` — versioned key-value storage on SQLite, for Node and Cloudflare Durable Objects
-- [`supergranular.storage`](blood/storage/README.md) — the same storage for programs written in Blood
-- `@supergranular/graph` — graph primitives
-- `@supergranular/compute` — computation primitives
+| Package | Description |
+| --- | --- |
+| `@supergranular/storage` | A versioned key-value store for Node.js and Cloudflare Durable Objects. |
+| [`supergranular.storage`](blood/storage/README.md) | Native storage for programs written in Blood. |
+| `@supergranular/graph` | Graph primitives. |
+| `@supergranular/compute` | Computation primitives. |
 
-Each package exposes only its compiled `dist/index.js` entry point and matching TypeScript declarations.
+## Status
 
-## Setup
+Supergranular is under active development. The storage package is in alpha.
+
+The storage engine is written in Blood and runs as WebAssembly. It implements deterministic Prolly Trees, immutable revisions, snapshots, optimistic commits, scans, history, diffs, stable binary blocks, defensive byte ownership, typed errors, retention, and garbage collection. It supports in-memory, SQLite file, and Durable Object storage.
+
+## Development
+
+This repository is a pnpm workspace.
 
 ```bash
 pnpm install
 pnpm build
 ```
 
-## Development
+For watch mode:
 
 ```bash
 pnpm dev
 ```
 
-The root TypeScript build watches all package projects and writes JavaScript, source maps, declarations, and declaration maps into each package's `dist/` directory.
+Each TypeScript package exposes its compiled `dist/index.js` entry point and matching declarations. The root TypeScript build generates JavaScript, source maps, declarations, and declaration maps.
 
-Consumers import public package interfaces:
+Consumers should import from public package interfaces, not package `src/` directories.
 
-```typescript
-import {} from "@supergranular/storage";
-```
+## License
 
-Do not import from package `src/` directories.
+Apache-2.0.
 
-## Storage status
-
-`@supergranular/storage` is in alpha. Its engine is written in Blood and runs as WebAssembly. It implements immutable revisions, snapshots, optimistic commits, scans, history, diffs, stable binary blocks, deterministic Prolly Trees, in-memory, SQLite file and Durable Object storage, defensive byte ownership, typed errors, retention, and garbage collection.
+Built by [Nazare Engineering](https://nazare.engineering).

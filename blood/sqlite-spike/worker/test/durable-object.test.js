@@ -2,9 +2,10 @@ import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, test } from "vitest";
 import { scenarios } from "../../scenarios.mjs";
+import { treeScenarios } from "../../tree-scenarios.mjs";
 
 describe("Wasm in a Durable Object", () => {
-  for (const [name, scenario] of Object.entries(scenarios)) {
+  for (const [name, scenario] of Object.entries({ ...scenarios, ...treeScenarios })) {
     test(name, async () => {
       const store = env.KBS.getByName(name);
       await scenario({

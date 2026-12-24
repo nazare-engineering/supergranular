@@ -13,8 +13,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, test } from "node:test";
 import { SqlitePersistence } from "../../packages/storage/dist/persistence-sqlite.js";
-import { createStore, frameBlocks } from "./host.mjs";
+import { createStore, frameBlocks, frameEdits, parseChanges, parseEntries } from "./host.mjs";
 import { blockHash, patternBlock, scenarios } from "./scenarios.mjs";
+import { treeScenarios } from "./tree-scenarios.mjs";
 
 const dist = new URL("./dist/", import.meta.url);
 const program = new URL("kbs-sqlite", dist).pathname;
@@ -49,17 +50,38 @@ function nativeStore(directory) {
     return failure;
   };
   run("create", db);
+  const orEmpty = (bytes) => (bytes?.length ? hex(bytes) : "-");
+  const output = join(directory, "output");
+  const read = (...args) => {
+    const line = run(...args, output);
+    if (line === "none") return null;
+    assert.equal(line, "ok");
+    return readFileSync(output);
+  };
   return {
+    apply(name, expected, edits) {
+      const input = join(directory, "edits");
+      writeFileSync(input, frameEdits(edits));
+      const line = run("apply", db, name, orEmpty(expected), input);
+      return /^[0-9a-f]{64}$/.test(line) ? Buffer.from(line, "hex") : line;
+    },
+    get: (root, key) => read("get", db, hex(root), orEmpty(key)),
+    scan(root, { lower, upper, reverse = false, limit = 2 ** 32 - 1 } = {}) {
+      const direction = reverse ? "reverse" : "forward";
+      return parseEntries(
+        read("scan", db, hex(root), orEmpty(lower), orEmpty(upper), direction, String(limit)),
+      );
+    },
+    diff: (from, to, { lower, upper } = {}) =>
+      parseChanges(
+        read("diff", db, hex(from), hex(to), orEmpty(lower), orEmpty(upper)),
+      ),
     readRoot(name) {
       const line = run("root", db, name);
       return line === "none" ? null : Buffer.from(line, "hex");
     },
     readBlock(hash) {
-      const output = join(directory, "block");
-      const line = run("block", db, hex(hash), output);
-      if (line === "none") return null;
-      assert.equal(line, "ok");
-      return readFileSync(output);
+      return read("block", db, hex(hash));
     },
     publish(name, expected, next, blocks) {
       const input = join(directory, "blocks");
@@ -102,7 +124,7 @@ function wasmStore(module, path) {
 }
 
 describe("native program on bsqlite", { skip: !runs(program) }, () => {
-  for (const [name, scenario] of Object.entries(scenarios)) {
+  for (const [name, scenario] of Object.entries({ ...scenarios, ...treeScenarios })) {
     test(name, async (t) => {
       const directory = temporaryDirectory(t);
       const open = () => nativeStore(directory);
@@ -169,7 +191,7 @@ describe("Wasm on Node's SQLite", () => {
     );
   });
 
-  for (const [name, scenario] of Object.entries(scenarios)) {
+  for (const [name, scenario] of Object.entries({ ...scenarios, ...treeScenarios })) {
     test(name, async (t) => {
       const path = join(temporaryDirectory(t), "kbs.db");
       let current;

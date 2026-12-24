@@ -205,7 +205,10 @@ priv fn command(args: Vec<str>) -> str needs { kbs_store.Sql, std.sys.Fs } fails
         return "ok"
     }
     if args[0] == "scan" && args.len() == 8 {
-        let .Some(limit) = args[6].parse_u64() else { fail kbs_store.Failure.BadInput }
+        let limit = match (try std.num.parse_u64(args[6])) {
+            .Ok(n) => n,
+            .Err(_) => fail kbs_store.Failure.BadInput,
+        }
         let found = kbs_store.scan(unhex(args[2])?, optional(args[3])?, optional(args[4])?, args[5] == "reverse", limit)?
         write_file(args[7], found)?
         return "ok"

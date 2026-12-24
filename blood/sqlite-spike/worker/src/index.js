@@ -38,6 +38,22 @@ export class KbsStore extends DurableObject {
   publish(name, expected, next, blocks) {
     return this.#store.publish(name, expected, next, blocks);
   }
+
+  apply(name, expected, edits) {
+    return this.#store.apply(name, expected, edits);
+  }
+
+  get(root, key) {
+    return this.#store.get(root, key);
+  }
+
+  scan(root, options) {
+    return this.#store.scan(root, options);
+  }
+
+  diff(from, to, options) {
+    return this.#store.diff(from, to, options);
+  }
 }
 
 export default {

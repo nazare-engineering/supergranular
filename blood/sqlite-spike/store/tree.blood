@@ -256,7 +256,7 @@ priv fn rewrite(hash: [u8; 32], node: Node, edits: Edits, from: u64, to: u64, la
         }
         // Only the child's hash changes, so patch it in place.
         let at = node.items[i].value_start
-        let _ = std.slice.copy_from(mut data.slice_mut(at, at + HASH_LENGTH), next)
+        let _ = std.slice.copy_from(mut data[at..at + HASH_LENGTH], next)
     }
     let next = block_hash(data)
     if next != hash { blocks.push(Chunk { max_key: [], hash: next, data: move data }) }

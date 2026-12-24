@@ -1,9 +1,12 @@
 # Supergranular
 
-A framework for building intelligent software.
+A TS/Blood framework for building intelligent software.
 
-Its goal is that AI-native applications need less code and fewer concepts. It's made of small packages that you
-can use on their own. Storage is the first one, and it's in alpha.
+Its goal is to make building AI agents as simple as building React apps. More to share soon.
+
+It's made of small packages that you can use on their own.
+
+Storage is the first one → a versioned key-value store written in Blood.
 
 ## Storage
 

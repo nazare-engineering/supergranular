@@ -1,4 +1,4 @@
-// Checks storage.mjs against @kbs/storage, through the public `Storage` interface.
+// Checks storage.mjs against @supergranular/storage, through the public `Storage` interface.
 import { createStorageEngine } from "../../packages/storage/dist/engine.js";
 import { MemoryPersistence } from "../../packages/storage/dist/persistence-memory.js";
 import { randomizer } from "./tree-scenarios.mjs";

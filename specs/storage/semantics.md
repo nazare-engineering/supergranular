@@ -1,4 +1,4 @@
-# KBS/storage — Technical Specification
+# Supergranular/storage — Technical Specification
 
 **Version:** 0.1.0-draft  
 **Status:** Architectural specification  
@@ -8,11 +8,11 @@
 
 ## 1. Purpose
 
-KBS/storage is an embedded, versioned key-value storage engine designed as the foundational persistence layer for intelligent software.
+Supergranular/storage is an embedded, versioned key-value storage engine designed as the foundational persistence layer for intelligent software.
 
 It provides a minimal set of composable storage primitives upon which developers can build knowledge graphs, annotation systems, incremental computation, agent memory, provenance tracking and other stateful intelligent systems.
 
-KBS/storage owns the semantics of versioned knowledge state while delegating physical persistence to SQLite. Its purpose is not to replace general-purpose databases, but to eliminate the storage-related complexity that developers otherwise need to manage when building sophisticated intelligent applications.
+Supergranular/storage owns the semantics of versioned knowledge state while delegating physical persistence to SQLite. Its purpose is not to replace general-purpose databases, but to eliminate the storage-related complexity that developers otherwise need to manage when building sophisticated intelligent applications.
 
 ## 2. Design objectives
 
@@ -25,7 +25,7 @@ KBS/storage owns the semantics of versioned knowledge state while delegating phy
 - Embedded operation and low operational complexity.
 - Composability with higher-level abstractions.
 
-The primary measure of success is whether applications built on KBS require substantially less code, fewer concepts and fewer developer responsibilities.
+The primary measure of success is whether applications built on Supergranular require substantially less code, fewer concepts and fewer developer responsibilities.
 
 ## 3. Architecture
 
@@ -33,10 +33,10 @@ The primary measure of success is whether applications built on KBS require subs
 Applications / Agents
          │
          ▼
-KBS/graph · KBS/compute
+Supergranular/graph · Supergranular/compute
          │
          ▼
-     KBS/storage
+     Supergranular/storage
          │
          ▼
    Prolly Tree Engine
@@ -48,9 +48,9 @@ KBS/graph · KBS/compute
 | Layer | Responsibility |
 |---|---|
 | Applications | Domain semantics and behavior |
-| KBS/graph | Relationships, traversal and graph indexes |
-| KBS/compute | Dependencies, invalidation and computation |
-| KBS/storage | Versioned KV semantics |
+| Supergranular/graph | Relationships, traversal and graph indexes |
+| Supergranular/compute | Dependencies, invalidation and computation |
+| Supergranular/storage | Versioned KV semantics |
 | Prolly Tree engine | Ordered trees, chunking, structural sharing and diffs |
 | SQLite | Physical persistence, transactions and crash recovery |
 
@@ -237,7 +237,7 @@ Algorithms must operate independently of SQLite query semantics. Node layout, ch
 
 ## 14. SQLite persistence
 
-SQLite is the canonical physical persistence layer. KBS does not maintain a generic multi-database abstraction or multiple SQL dialects. SQLite provides durable block persistence, atomic transactions, physical storage management, crash recovery, concurrent reader coordination and serialized writes. KBS owns logical trees, revisions and state transitions.
+SQLite is the canonical physical persistence layer. Supergranular does not maintain a generic multi-database abstraction or multiple SQL dialects. SQLite provides durable block persistence, atomic transactions, physical storage management, crash recovery, concurrent reader coordination and serialized writes. Supergranular owns logical trees, revisions and state transitions.
 
 ### 14.1 Initial database schema
 
@@ -291,7 +291,7 @@ PRAGMA synchronous = FULL;
 PRAGMA foreign_keys = ON;
 ```
 
-These initial embedded SQLite settings are subject to runtime support and must be verified. Persistent backends must document their environment's durability guarantees. KBS must not implement its own WAL or disk-page management.
+These initial embedded SQLite settings are subject to runtime support and must be verified. Persistent backends must document their environment's durability guarantees. Supergranular must not implement its own WAL or disk-page management.
 
 ## 15. Internal persistence boundary
 
@@ -364,12 +364,12 @@ Independent records reference source records or other annotations. Storage does 
 
 ### Computation
 
-KBS/compute uses revisions and diffs to identify changed inputs, invalidate derived state and reproduce computations. Dependency tracking and scheduling remain outside storage.
+Supergranular/compute uses revisions and diffs to identify changed inputs, invalidate derived state and reproduce computations. Dependency tracking and scheduling remain outside storage.
 
 ## 19. Repository organization
 
 ```text
-kbs/
+supergranular/
 ├── specs/storage/
 │   ├── semantics.md
 │   ├── invariants.md
@@ -389,11 +389,11 @@ kbs/
 └── pnpm-workspace.yaml
 ```
 
-These are logical boundaries, not mandatory independent packages. KBS and agents remain standalone Git repositories; agents consume public interfaces.
+These are logical boundaries, not mandatory independent packages. Supergranular and agents remain standalone Git repositories; agents consume public interfaces.
 
 ## 20. Development workflow
 
-Develop KBS and consuming applications in parallel. Use one canonical KBS checkout with continuously compiled outputs and locally linked packages, without npm publishing. CI and production must use reproducible KBS revisions rather than machine-specific links.
+Develop Supergranular and consuming applications in parallel. Use one canonical Supergranular checkout with continuously compiled outputs and locally linked packages, without npm publishing. CI and production must use reproducible Supergranular revisions rather than machine-specific links.
 
 ## 21. Testing strategy
 
@@ -425,7 +425,7 @@ Application semantics must not leak into storage.
 
 ## 23. Performance evaluation
 
-Measure point-read latency, range-scan throughput, commit latency, diff latency, database growth, block reuse, read/write amplification, memory consumption and concurrent conflict rate. Include realistic workloads. Guarantees must be measured, not assumed. Also measure application code and infrastructure responsibilities eliminated by KBS.
+Measure point-read latency, range-scan throughput, commit latency, diff latency, database growth, block reuse, read/write amplification, memory consumption and concurrent conflict rate. Include realistic workloads. Guarantees must be measured, not assumed. Also measure application code and infrastructure responsibilities eliminated by Supergranular.
 
 ## 24. Future Blood implementation
 
@@ -446,7 +446,7 @@ Agents must not need to redesign their storage models. Blood interoperability, e
 | Persistent server | Embedded SQLite |
 | Railway | SQLite on persistent volume |
 | Cloudflare | SQLite-backed Durable Objects |
-| Vercel | Remote SQLite-backed KBS service |
+| Vercel | Remote SQLite-backed Supergranular service |
 
 Cloudflare requires a runtime-specific implementation preserving atomic publication. Ephemeral serverless filesystems must not be used for durable storage. Implement deployment adapters as applications require them.
 
@@ -503,9 +503,9 @@ Until retention and garbage collection are specified, retain all committed revis
 
 ## 30. Governing principle
 
-KBS/storage is not an application database, graph database or agent framework. It is a small, deterministic, versioned storage foundation from which more sophisticated intelligent systems can be constructed.
+Supergranular/storage is not an application database, graph database or agent framework. It is a small, deterministic, versioned storage foundation from which more sophisticated intelligent systems can be constructed.
 
-**SQLite owns physical persistence. Prolly Trees own persistent state representation. KBS/storage owns versioning semantics. Higher layers own knowledge and computation.**
+**SQLite owns physical persistence. Prolly Trees own persistent state representation. Supergranular/storage owns versioning semantics. Higher layers own knowledge and computation.**
 
 ## Draft decision notes
 

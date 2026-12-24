@@ -1,4 +1,4 @@
-// Runs @kbs/storage's own compiled tests against the Blood engine:
+// Runs @supergranular/storage's own compiled tests against the Blood engine:
 //
 //     node --import ./blood/sqlite-spike/use-blood.mjs --test packages/storage/dist-test/memory.test.js
 //

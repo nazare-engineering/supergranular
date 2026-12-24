@@ -1,17 +1,17 @@
-# KBS/storage binary format v2
+# Supergranular/storage binary format v2
 
 SQLite stores format marker `02` in `storage_metadata` under `format-version`. Older and experimental markers are rejected. No migration is provided; use a fresh database.
 
 All integers are unsigned big-endian. Hashes are 32-byte SHA-256 values. Every block hash is:
 
 ```text
-SHA-256(UTF8("KBS/storage/block/v2\0") || block_data)
+SHA-256(UTF8("supergranular/storage/block/v2\0") || block_data)
 ```
 
 Every block starts with:
 
 ```text
-4 bytes  magic: 4b 42 53 02 ("KBS" + format version 2)
+4 bytes  magic: 53 47 52 02 ("SGR" + format version 2)
 1 byte   block type
 ```
 

@@ -1,4 +1,4 @@
-// Minimal Node host for kbs-core.wasm.
+// Minimal Node host for supergranular-core.wasm.
 const FAILURES = {
   [-1]: "bad output length",
   [-2]: "malformed entries",
@@ -37,10 +37,10 @@ export async function loadCore(wasm) {
   }
 
   return {
-    hashBlock: (data) => call("kbs_hash_block", data, 32),
+    hashBlock: (data) => call("supergranular_hash_block", data, 32),
     encodeLeaf(entries) {
       const input = frameEntries(entries);
-      return call("kbs_encode_leaf", input, input.length + 9);
+      return call("supergranular_encode_leaf", input, input.length + 9);
     },
   };
 }

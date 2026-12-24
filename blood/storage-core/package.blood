@@ -1,6 +1,6 @@
 Package {
-    name: "kbs_core"
+    name: "supergranular_core"
     toolchain: "0.0.22"
     caps: []
-    ffi: Ffi { symbols: ["kbs_*"] }
+    ffi: Ffi { symbols: ["supergranular_*"] }
 }

@@ -13,7 +13,7 @@ mkdir -p dist
 # Run all three even if one fails, so that one run reports every error.
 failed=0
 "$blood" check || failed=1
-"$blood" build kbs_sqlite_native.main -o dist/kbs-sqlite || failed=1
-"$blood" build kbs_sqlite_wasm --emit cdylib --target wasm32-unknown-unknown -o dist/kbs-sqlite.wasm || failed=1
+"$blood" build supergranular_sqlite_native.main -o dist/supergranular-sqlite || failed=1
+"$blood" build supergranular_sqlite_wasm --emit cdylib --target wasm32-unknown-unknown -o dist/supergranular-sqlite.wasm || failed=1
 ls -l dist
 exit "$failed"

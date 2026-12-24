@@ -1,6 +1,6 @@
-# @kbs/storage
+# @supergranular/storage
 
-Embedded, versioned byte-key/byte-value storage for KBS.
+Embedded, versioned byte-key/byte-value storage for Supergranular.
 
 ## v0.1 capabilities
 
@@ -29,7 +29,7 @@ import {
   decodeUtf8,
   encodeKey,
   encodeUtf8,
-} from "@kbs/storage";
+} from "@supergranular/storage";
 
 const storage = createMemoryStorage();
 const expected = await storage.head();
@@ -56,7 +56,7 @@ await storage.close();
 ## SQLite example
 
 ```typescript
-import { openStorage } from "@kbs/storage";
+import { openStorage } from "@supergranular/storage";
 
 const storage = await openStorage({ path: "./knowledge.sqlite" });
 // Use the same Storage interface as the memory backend.

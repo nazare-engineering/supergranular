@@ -1,4 +1,4 @@
-// The `Storage` interface of @kbs/storage, with the Blood engine behind it. Works in Node and in
+// The `Storage` interface of @supergranular/storage, with the Blood engine behind it. Works in Node and in
 // Cloudflare Workers.
 import { StorageException } from "../../packages/storage/dist/errors.js";
 import { createStore, StoreFailure } from "./host.mjs";
@@ -344,7 +344,7 @@ const TAGS = {
   "unsupported-format": "unsupported-format",
 };
 
-/** Runs `body` and turns its failures into the errors of @kbs/storage. */
+/** Runs `body` and turns its failures into the errors of @supergranular/storage. */
 function translate(body) {
   try {
     return body();

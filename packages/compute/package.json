@@ -1,7 +1,7 @@
 {
-  "name": "@kbs/compute",
+  "name": "@supergranular/compute",
   "version": "0.0.0",
-  "description": "Computation primitives for KBS.",
+  "description": "Computation primitives for Supergranular.",
   "license": "UNLICENSED",
   "type": "module",
   "files": [

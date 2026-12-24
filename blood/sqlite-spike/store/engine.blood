@@ -5,7 +5,7 @@
 ///
 /// Call `open`, `commit` and `collect_garbage` inside a write transaction, and roll it back if they
 /// fail. To read a revision, pass its `root` to `get`, `scan` or `diff`.
-namespace kbs_store
+namespace supergranular_store
 
 priv const REVISION: u8 = 3
 priv const NO_METADATA: u32 = 0xffffffff

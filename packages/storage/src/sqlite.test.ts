@@ -16,7 +16,7 @@ async function temporaryDatabase(): Promise<{
   directory: string;
   path: string;
 }> {
-  const directory = await mkdtemp(join(tmpdir(), "kbs-storage-"));
+  const directory = await mkdtemp(join(tmpdir(), "supergranular-storage-"));
   return { directory, path: join(directory, "storage.sqlite") };
 }
 

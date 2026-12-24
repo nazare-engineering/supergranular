@@ -38,7 +38,7 @@ async function put(s: Storage, key: number, value: number) {
 }
 for (const backend of ["memory", "sqlite"])
   test(`${backend}: snapshot survives consecutive sweeps until release`, async () => {
-    const dir = await mkdtemp(join(tmpdir(), "kbs-retention-")),
+    const dir = await mkdtemp(join(tmpdir(), "supergranular-retention-")),
       path = join(dir, "db");
     const a =
       backend === "sqlite"
@@ -75,7 +75,7 @@ for (const backend of ["memory", "sqlite"])
 test("writer returns conflict when GC prunes its base during tree reads", {
   timeout: 5000,
 }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kbs-writer-gc-"));
+  const dir = await mkdtemp(join(tmpdir(), "supergranular-writer-gc-"));
   const path = join(dir, "db");
   const reached = gate();
   const resume = gate();
@@ -147,7 +147,7 @@ test("writer returns conflict when GC prunes its base during tree reads", {
 });
 
 test("history and diff finish from one view after another connection prunes it", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kbs-iterator-gc-"));
+  const dir = await mkdtemp(join(tmpdir(), "supergranular-iterator-gc-"));
   const path = join(dir, "db");
   const a = await openStorage({ path });
   const b = await openStorage({ path });
@@ -223,7 +223,7 @@ test("GC marks a shared tree only once across retained revisions", async () => {
 });
 
 test("GC rejects a missing retained tree block", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kbs-corruption-")),
+  const dir = await mkdtemp(join(tmpdir(), "supergranular-corruption-")),
     path = join(dir, "db");
   const s = await openStorage({ path });
   try {

@@ -32,7 +32,7 @@ const ENTRIES = 10_000;
 const RUNS = 5;
 const dist = new URL("./dist/", import.meta.url);
 const module = new WebAssembly.Module(
-  readFileSync(new URL("kbs-sqlite.wasm", dist)),
+  readFileSync(new URL("supergranular-sqlite.wasm", dist)),
 );
 
 const encoder = new TextEncoder();
@@ -140,9 +140,9 @@ function wasm(sql, transaction) {
 }
 
 const inDirectory = (body) => async () => {
-  const directory = mkdtempSync(join(tmpdir(), "kbs-benchmark-"));
+  const directory = mkdtempSync(join(tmpdir(), "supergranular-benchmark-"));
   try {
-    return await body(join(directory, "kbs.db"), directory);
+    return await body(join(directory, "supergranular.db"), directory);
   } finally {
     rmSync(directory, { recursive: true });
   }
@@ -193,7 +193,7 @@ const hosts = {
   "Blood native, bsqlite": inDirectory(async (path, directory) => {
     const input = join(directory, "operations");
     writeFileSync(input, frameOperations());
-    const program = new URL("kbs-sqlite", dist).pathname;
+    const program = new URL("supergranular-sqlite", dist).pathname;
     const output = execFileSync(program, ["bench", path, "tree", input], {
       encoding: "utf8",
       maxBuffer: 1 << 24,

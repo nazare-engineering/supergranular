@@ -15,7 +15,7 @@ async function apply(store: Storage, mutations: readonly Mutation[]) {
 }
 
 test("default v2 payload references survive reopen and retain only live payloads", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kbs-payload-"));
+  const dir = await mkdtemp(join(tmpdir(), "supergranular-payload-"));
   const path = join(dir, "db");
   const persistence = new SqlitePersistence({ path });
   let store = await createStorageEngine(persistence);

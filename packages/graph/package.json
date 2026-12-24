@@ -1,7 +1,7 @@
 {
-  "name": "@kbs/graph",
+  "name": "@supergranular/graph",
   "version": "0.0.0",
-  "description": "Graph primitives for KBS.",
+  "description": "Graph primitives for Supergranular.",
   "license": "UNLICENSED",
   "type": "module",
   "files": [

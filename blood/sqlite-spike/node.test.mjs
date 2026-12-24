@@ -31,7 +31,7 @@ import { matchesTypeScript } from "./storage-scenarios.mjs";
 import { treeScenarios } from "./tree-scenarios.mjs";
 
 const dist = new URL("./dist/", import.meta.url);
-const program = new URL("kbs-sqlite", dist).pathname;
+const program = new URL("supergranular-sqlite", dist).pathname;
 const FAILED = {
   "failed -2": "database",
   "failed -3": "conflict",
@@ -44,14 +44,14 @@ const FAILED = {
 const hex = (bytes) => Buffer.from(bytes).toString("hex");
 
 function temporaryDirectory(t) {
-  const directory = mkdtempSync(join(tmpdir(), "kbs-sqlite-"));
+  const directory = mkdtempSync(join(tmpdir(), "supergranular-sqlite-"));
   t.after(() => rmSync(directory, { recursive: true }));
   return directory;
 }
 
 /** Every call is a new process, so everything read back came from the file. */
 function nativeStore(directory) {
-  const db = join(directory, "kbs.db");
+  const db = join(directory, "supergranular.db");
   const run = (...args) => {
     const { status, stdout, stderr } = spawnSync(program, args, {
       encoding: "utf8",
@@ -216,7 +216,7 @@ describe("native program on bsqlite", { skip: !runs(program) }, () => {
 
   test("deletes garbage in several batches", async (t) => {
     const directory = temporaryDirectory(t);
-    const path = join(directory, "kbs.db");
+    const path = join(directory, "supergranular.db");
     await storeWithGarbage(path);
     assert.deepEqual(nativeStore(directory).collectGarbage(), collected);
     assert.equal(countBlocks(path), 4);
@@ -224,7 +224,7 @@ describe("native program on bsqlite", { skip: !runs(program) }, () => {
 
   test("shares a file with real SQLite and the TypeScript backend", async (t) => {
     const directory = temporaryDirectory(t);
-    const path = join(directory, "kbs.db");
+    const path = join(directory, "supergranular.db");
     const blocks = [1, 2, 3].map((seed) => patternBlock(5000, seed));
     const [a, b, c] = await Promise.all(blocks.map(blockHash));
 
@@ -263,7 +263,7 @@ describe("native program on bsqlite", { skip: !runs(program) }, () => {
 });
 
 const module = new WebAssembly.Module(
-  readFileSync(new URL("kbs-sqlite.wasm", dist)),
+  readFileSync(new URL("supergranular-sqlite.wasm", dist)),
 );
 
 describe("Wasm on Node's SQLite", () => {
@@ -273,10 +273,10 @@ describe("Wasm on Node's SQLite", () => {
         .map((i) => `${i.module}.${i.name}`)
         .sort(),
       [
-        "env.kbs_sql_exec",
-        "env.kbs_sql_get",
-        "env.kbs_sql_run",
-        "env.kbs_sql_take",
+        "env.supergranular_sql_exec",
+        "env.supergranular_sql_get",
+        "env.supergranular_sql_run",
+        "env.supergranular_sql_take",
       ],
     );
   });
@@ -287,7 +287,7 @@ describe("Wasm on Node's SQLite", () => {
     ...engineScenarios,
   })) {
     test(name, async (t) => {
-      const path = join(temporaryDirectory(t), "kbs.db");
+      const path = join(temporaryDirectory(t), "supergranular.db");
       let current;
       const open = () => {
         current?.close();
@@ -304,7 +304,7 @@ describe("Storage interface on the Wasm engine", () => {
   const value = Uint8Array.of(1);
 
   test("matches TypeScript on a file", async (t) => {
-    const path = join(temporaryDirectory(t), "kbs.db");
+    const path = join(temporaryDirectory(t), "supergranular.db");
     await matchesTypeScript(await openStorage({ path }));
   });
 
@@ -313,7 +313,7 @@ describe("Storage interface on the Wasm engine", () => {
   });
 
   test("takes turns with TypeScript on one file", async (t) => {
-    const path = join(temporaryDirectory(t), "kbs.db");
+    const path = join(temporaryDirectory(t), "supergranular.db");
     const stores = [
       await openTypeScript({ path }),
       await openStorage({ path }),
@@ -342,7 +342,7 @@ describe("Storage interface on the Wasm engine", () => {
   });
 
   test("deletes garbage in several batches", async (t) => {
-    const path = join(temporaryDirectory(t), "kbs.db");
+    const path = join(temporaryDirectory(t), "supergranular.db");
     await storeWithGarbage(path);
     const storage = await openStorage({ path });
     assert.deepEqual(await storage.collectGarbage(), collected);
@@ -353,7 +353,7 @@ describe("Storage interface on the Wasm engine", () => {
   });
 
   test("reports a changed tree block as corruption", async (t) => {
-    const path = join(temporaryDirectory(t), "kbs.db");
+    const path = join(temporaryDirectory(t), "supergranular.db");
     const storage = await openStorage({ path });
     await storage.commit({
       expected: await storage.head(),

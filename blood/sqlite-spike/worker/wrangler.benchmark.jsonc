@@ -1,5 +1,5 @@
 {
-  "name": "kbs-storage-benchmark",
+  "name": "supergranular-storage-benchmark",
   "main": "src/benchmark.js",
   "compatibility_date": "2026-12-17",
   "durable_objects": {

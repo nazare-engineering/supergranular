@@ -1,42 +1,42 @@
-/// A small command-line program, so that tests can drive `kbs_store` on real files.
+/// A small command-line program, so that tests can drive `supergranular_store` on real files.
 ///
-///     kbs-sqlite create DB
-///     kbs-sqlite root DB NAME
-///     kbs-sqlite block DB HASH OUTPUT_FILE
-///     kbs-sqlite publish DB NAME EXPECTED_HASH|- NEXT_HASH BLOCKS_FILE
-///     kbs-sqlite apply DB NAME EXPECTED_HASH|- EDITS_FILE
-///     kbs-sqlite get DB ROOT KEY OUTPUT_FILE
-///     kbs-sqlite scan DB ROOT LOWER|- UPPER|- forward|reverse LIMIT OUTPUT_FILE
-///     kbs-sqlite diff DB FROM TO LOWER|- UPPER|- OUTPUT_FILE
-///     kbs-sqlite bench DB NAME OPERATIONS_FILE
-///     kbs-sqlite open DB TIMESTAMP
-///     kbs-sqlite commit DB EXPECTED_ID EDITS_FILE METADATA_FILE|- TIMESTAMP
-///     kbs-sqlite history DB FROM_ID LIMIT OUTPUT_FILE
-///     kbs-sqlite gc DB KEEP_LATEST RETAINED_IDS|- PINNED_ROOTS|-
+///     supergranular-sqlite create DB
+///     supergranular-sqlite root DB NAME
+///     supergranular-sqlite block DB HASH OUTPUT_FILE
+///     supergranular-sqlite publish DB NAME EXPECTED_HASH|- NEXT_HASH BLOCKS_FILE
+///     supergranular-sqlite apply DB NAME EXPECTED_HASH|- EDITS_FILE
+///     supergranular-sqlite get DB ROOT KEY OUTPUT_FILE
+///     supergranular-sqlite scan DB ROOT LOWER|- UPPER|- forward|reverse LIMIT OUTPUT_FILE
+///     supergranular-sqlite diff DB FROM TO LOWER|- UPPER|- OUTPUT_FILE
+///     supergranular-sqlite bench DB NAME OPERATIONS_FILE
+///     supergranular-sqlite open DB TIMESTAMP
+///     supergranular-sqlite commit DB EXPECTED_ID EDITS_FILE METADATA_FILE|- TIMESTAMP
+///     supergranular-sqlite history DB FROM_ID LIMIT OUTPUT_FILE
+///     supergranular-sqlite gc DB KEEP_LATEST RETAINED_IDS|- PINNED_ROOTS|-
 ///
-/// Hashes and keys are hex. Prints one line: `ok`, `none`, a hash, counts, or `failed` and a `kbs_store.status` code.
-namespace kbs_sqlite_native
+/// Hashes and keys are hex. Prints one line: `ok`, `none`, a hash, counts, or `failed` and a `supergranular_store.status` code.
+namespace supergranular_sqlite_native
 
-/// `kbs_store.Sql` on a file. One connection, closed when the layer's scope ends.
-layer FileSql(path: str): kbs_store.Sql needs { std.sys.Fs, std.sys.Stdio } fails { kbs_store.Failure } {
+/// `supergranular_store.Sql` on a file. One connection, closed when the layer's scope ends.
+layer FileSql(path: str): supergranular_store.Sql needs { std.sys.Fs, std.sys.Stdio } fails { supergranular_store.Failure } {
     let file: std.sync.Shared<std.sync.Mutex<bsqlite.Database>> = open_file(path)?
     defer close_file(move file)
 
-    fn exec(sql: str) fails { kbs_store.Failure } {
+    fn exec(sql: str) fails { supergranular_store.Failure } {
         match (try file_exec(file, sql)) {
             .Ok(_) => (),
             .Err(e) => fail refused(e),
         }
     }
 
-    fn run(sql: str, a: [u8], b: [u8]) -> u64 fails { kbs_store.Failure } {
+    fn run(sql: str, a: [u8], b: [u8]) -> u64 fails { supergranular_store.Failure } {
         match (try file_run(file, sql, a, b)) {
             .Ok(changed) => changed,
             .Err(e) => fail refused(e),
         }
     }
 
-    fn get(sql: str, a: [u8]) -> Option<Vec<u8>> fails { kbs_store.Failure } {
+    fn get(sql: str, a: [u8]) -> Option<Vec<u8>> fails { supergranular_store.Failure } {
         match move (try file_get(file, sql, a)) {
             .Ok(value) => value,
             .Err(e) => fail refused(e),
@@ -44,9 +44,9 @@ layer FileSql(path: str): kbs_store.Sql needs { std.sys.Fs, std.sys.Stdio } fail
     }
 }
 
-priv fn refused(e: bsqlite.Error) -> kbs_store.Failure needs { std.sys.Stdio } {
+priv fn refused(e: bsqlite.Error) -> supergranular_store.Failure needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("bsqlite: ${bsqlite.error_text(e)}")
-    kbs_store.Failure.Database
+    supergranular_store.Failure.Database
 }
 
 priv fn open_database(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -58,7 +58,7 @@ priv fn open_database(path: str) -> bsqlite.Database needs { std.sys.Fs } fails 
     move db
 }
 
-priv fn open_file(path: str) -> std.sync.Shared<std.sync.Mutex<bsqlite.Database>> needs { std.sys.Fs, std.sys.Stdio } fails { kbs_store.Failure } {
+priv fn open_file(path: str) -> std.sync.Shared<std.sync.Mutex<bsqlite.Database>> needs { std.sys.Fs, std.sys.Stdio } fails { supergranular_store.Failure } {
     match move (try open_database(path)) {
         .Ok(db) => std.sync.Shared.new_mutex<bsqlite.Database>(move db),
         .Err(e) => fail refused(e),
@@ -94,52 +94,52 @@ priv fn file_get(file: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>, sql: s
 }
 
 /// Commits the open transaction if `result` is a success, and rolls it back otherwise.
-priv fn finish<T>(move result: Result<T, kbs_store.Failure>) -> T needs { kbs_store.Sql } fails { kbs_store.Failure } {
+priv fn finish<T>(move result: Result<T, supergranular_store.Failure>) -> T needs { supergranular_store.Sql } fails { supergranular_store.Failure } {
     match move result {
         .Ok(value) => {
-            kbs_store.Sql.exec("COMMIT")?
+            supergranular_store.Sql.exec("COMMIT")?
             value
         },
         .Err(e) => {
-            kbs_store.Sql.exec("ROLLBACK")?
+            supergranular_store.Sql.exec("ROLLBACK")?
             fail e
         },
     }
 }
 
-/// Runs `kbs_store.publish` in one transaction, as a Durable Object host does with `transactionSync`.
-priv fn publish(name: [u8], expected: [u8], next: [u8], blocks: [u8]) needs { kbs_store.Sql } fails { kbs_store.Failure } {
-    kbs_store.Sql.exec("BEGIN IMMEDIATE")?
-    finish(try kbs_store.publish(name, expected, next, blocks))?
+/// Runs `supergranular_store.publish` in one transaction, as a Durable Object host does with `transactionSync`.
+priv fn publish(name: [u8], expected: [u8], next: [u8], blocks: [u8]) needs { supergranular_store.Sql } fails { supergranular_store.Failure } {
+    supergranular_store.Sql.exec("BEGIN IMMEDIATE")?
+    finish(try supergranular_store.publish(name, expected, next, blocks))?
 }
 
-/// Runs `kbs_store.apply` in one transaction.
-priv fn apply(name: [u8], expected: [u8], edits: [u8]) -> [u8; 32] needs { kbs_store.Sql } fails { kbs_store.Failure } {
-    kbs_store.Sql.exec("BEGIN IMMEDIATE")?
-    finish(try kbs_store.apply(name, expected, edits))?
+/// Runs `supergranular_store.apply` in one transaction.
+priv fn apply(name: [u8], expected: [u8], edits: [u8]) -> [u8; 32] needs { supergranular_store.Sql } fails { supergranular_store.Failure } {
+    supergranular_store.Sql.exec("BEGIN IMMEDIATE")?
+    finish(try supergranular_store.apply(name, expected, edits))?
 }
 
 /// Times operations in one process. Returns each one's nanoseconds, then the final root.
 ///
 /// The file repeats `u32 length || kind || body`. Kind 0 applies the edits in `body`, kind 1 gets the
 /// key in `body`, and kind 2 scans 100 entries from the key in `body`.
-priv fn bench(name: [u8], operations: [u8]) -> str needs { kbs_store.Sql } fails { kbs_store.Failure } {
+priv fn bench(name: [u8], operations: [u8]) -> str needs { supergranular_store.Sql } fails { supergranular_store.Failure } {
     let line: str = ""
     let root: Vec<u8> = []
     let found: u64 = 0
     let r = std.bytes.Reader.new(operations)
     while !r.is_empty() {
-        let .Some(length) = r.u32_be() else { fail kbs_store.Failure.BadInput }
-        let .Some(operation) = r.take(length.to_u64()) else { fail kbs_store.Failure.BadInput }
-        if operation.len() == 0 { fail kbs_store.Failure.BadInput }
+        let .Some(length) = r.u32_be() else { fail supergranular_store.Failure.BadInput }
+        let .Some(operation) = r.take(length.to_u64()) else { fail supergranular_store.Failure.BadInput }
+        if operation.len() == 0 { fail supergranular_store.Failure.BadInput }
         let body = operation[1..]
         let start = std.perf.now_ns()
         if operation[0] == 0 {
             root = apply(name, root, body)?.to_vec()
         } else if operation[0] == 1 {
-            if kbs_store.get(root, body)? is .Some(value) { found += value.len() }
+            if supergranular_store.get(root, body)? is .Some(value) { found += value.len() }
         } else {
-            found += kbs_store.scan(root, body, [], false, 100, kbs_store.NO_LIMIT)?.len()
+            found += supergranular_store.scan(root, body, [], false, 100, supergranular_store.NO_LIMIT)?.len()
         }
         let elapsed = std.perf.now_ns() - start
         line.push("$elapsed ")
@@ -149,52 +149,52 @@ priv fn bench(name: [u8], operations: [u8]) -> str needs { kbs_store.Sql } fails
     line
 }
 
-priv fn write_file(path: str, data: Vec<u8>) needs { std.sys.Fs } fails { kbs_store.Failure } {
+priv fn write_file(path: str, data: Vec<u8>) needs { std.sys.Fs } fails { supergranular_store.Failure } {
     match (try std.sys.Fs.write(path, data)) {
         .Ok(_) => (),
-        .Err(_) => fail kbs_store.Failure.BadInput,
+        .Err(_) => fail supergranular_store.Failure.BadInput,
     }
 }
 
 /// Decodes hex, where `-` means empty.
-priv fn optional(text: str) -> Vec<u8> fails { kbs_store.Failure } {
+priv fn optional(text: str) -> Vec<u8> fails { supergranular_store.Failure } {
     if text == "-" { return [] }
     unhex(text)?
 }
 
-priv fn unhex(text: str) -> Vec<u8> fails { kbs_store.Failure } {
+priv fn unhex(text: str) -> Vec<u8> fails { supergranular_store.Failure } {
     match move (try std.enc.hex_decode_vec(text)) {
         .Ok(bytes) => bytes,
-        .Err(_) => fail kbs_store.Failure.BadInput,
+        .Err(_) => fail supergranular_store.Failure.BadInput,
     }
 }
 
-priv fn number(text: str) -> u64 fails { kbs_store.Failure } {
+priv fn number(text: str) -> u64 fails { supergranular_store.Failure } {
     let parsed: Option<u64> = try std.num.parse_u64(text)
-    let .Some(n) = parsed else { fail kbs_store.Failure.BadInput }
+    let .Some(n) = parsed else { fail supergranular_store.Failure.BadInput }
     n
 }
 
-priv fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { kbs_store.Failure } {
+priv fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { supergranular_store.Failure } {
     match move (try std.sys.Fs.read(path)) {
         .Ok(bytes) => bytes,
-        .Err(_) => fail kbs_store.Failure.BadInput,
+        .Err(_) => fail supergranular_store.Failure.BadInput,
     }
 }
 
 /// Runs one command and returns the line to print.
-priv fn command(args: Vec<str>) -> str needs { kbs_store.Sql, std.sys.Fs } fails { kbs_store.Failure } {
+priv fn command(args: Vec<str>) -> str needs { supergranular_store.Sql, std.sys.Fs } fails { supergranular_store.Failure } {
     if args[0] == "create" && args.len() == 2 {
-        kbs_store.create_tables()?
+        supergranular_store.create_tables()?
         return "ok"
     }
     if args[0] == "root" && args.len() == 3 {
-        let .Some(hash) = kbs_store.read_root(args[2])? else { return "none" }
+        let .Some(hash) = supergranular_store.read_root(args[2])? else { return "none" }
         return std.enc.hex_str(hash)
     }
     if args[0] == "block" && args.len() == 4 {
         let hash = unhex(args[2])?
-        let .Some(data) = kbs_store.read_block(hash)? else { return "none" }
+        let .Some(data) = supergranular_store.read_block(hash)? else { return "none" }
         write_file(args[3], data)?
         return "ok"
     }
@@ -209,25 +209,25 @@ priv fn command(args: Vec<str>) -> str needs { kbs_store.Sql, std.sys.Fs } fails
         return std.enc.hex_str(apply(args[2], optional(args[3])?, read_file(args[4])?)?)
     }
     if args[0] == "get" && args.len() == 5 {
-        let .Some(value) = kbs_store.get(unhex(args[2])?, optional(args[3])?)? else { return "none" }
+        let .Some(value) = supergranular_store.get(unhex(args[2])?, optional(args[3])?)? else { return "none" }
         write_file(args[4], value)?
         return "ok"
     }
     if args[0] == "scan" && args.len() == 8 {
         let limit = number(args[6])?
-        let found = kbs_store.scan(unhex(args[2])?, optional(args[3])?, optional(args[4])?, args[5] == "reverse", limit, kbs_store.NO_LIMIT)?
+        let found = supergranular_store.scan(unhex(args[2])?, optional(args[3])?, optional(args[4])?, args[5] == "reverse", limit, supergranular_store.NO_LIMIT)?
         write_file(args[7], found)?
         return "ok"
     }
     if args[0] == "diff" && args.len() == 7 {
-        let changes = kbs_store.diff(unhex(args[2])?, unhex(args[3])?, optional(args[4])?, optional(args[5])?)?
+        let changes = supergranular_store.diff(unhex(args[2])?, unhex(args[3])?, optional(args[4])?, optional(args[5])?)?
         write_file(args[6], changes)?
         return "ok"
     }
     if args[0] == "open" && args.len() == 3 {
         let timestamp = number(args[2])?
-        kbs_store.Sql.exec("BEGIN IMMEDIATE")?
-        let id = finish(try kbs_store.open(timestamp))?
+        supergranular_store.Sql.exec("BEGIN IMMEDIATE")?
+        let id = finish(try supergranular_store.open(timestamp))?
         return std.enc.hex_str(id)
     }
     if args[0] == "commit" && args.len() == 6 {
@@ -236,30 +236,30 @@ priv fn command(args: Vec<str>) -> str needs { kbs_store.Sql, std.sys.Fs } fails
         let metadata: Option<Vec<u8>> = .None
         if args[4] != "-" { metadata = .Some(read_file(args[4])?) }
         let timestamp = number(args[5])?
-        kbs_store.Sql.exec("BEGIN IMMEDIATE")?
-        let id = finish(try kbs_store.commit(expected, edits, metadata, timestamp))?
+        supergranular_store.Sql.exec("BEGIN IMMEDIATE")?
+        let id = finish(try supergranular_store.commit(expected, edits, metadata, timestamp))?
         return std.enc.hex_str(id)
     }
     if args[0] == "history" && args.len() == 5 {
-        write_file(args[4], kbs_store.pack_history(kbs_store.history(unhex(args[2])?, number(args[3])?)?))?
+        write_file(args[4], supergranular_store.pack_history(supergranular_store.history(unhex(args[2])?, number(args[3])?)?))?
         return "ok"
     }
     if args[0] == "gc" && args.len() == 5 {
         let keep = number(args[2])?
         let retain = optional(args[3])?
         let pinned = optional(args[4])?
-        kbs_store.Sql.exec("BEGIN IMMEDIATE")?
-        let done = finish(try kbs_store.collect_garbage(keep, retain, pinned))?
+        supergranular_store.Sql.exec("BEGIN IMMEDIATE")?
+        let done = finish(try supergranular_store.collect_garbage(keep, retain, pinned))?
         return "${done.deleted_blocks} ${done.retained_blocks} ${done.retained_revisions} ${done.scanned_blocks}"
     }
     if args[0] == "bench" && args.len() == 4 {
-        kbs_store.create_tables()?
+        supergranular_store.create_tables()?
         return bench(args[2], read_file(args[3])?)?
     }
-    fail kbs_store.Failure.BadInput
+    fail supergranular_store.Failure.BadInput
 }
 
-priv fn open_and_run(args: Vec<str>) -> str needs { std.sys.Fs, std.sys.Stdio } fails { kbs_store.Failure } {
+priv fn open_and_run(args: Vec<str>) -> str needs { std.sys.Fs, std.sys.Stdio } fails { supergranular_store.Failure } {
     provide { FileSql(args[1]) } { command(args)? }
 }
 
@@ -271,13 +271,13 @@ pub fn main() -> u8 {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
         let args = std.os.args()
         if args.len() < 2 {
-            std.sys.Stdio.eprintln("usage: kbs-sqlite create|root|block|publish DB ...")
+            std.sys.Stdio.eprintln("usage: supergranular-sqlite create|root|block|publish DB ...")
             return 2
         }
         match move (try open_and_run(args)) {
             .Ok(line) => if print_line(line) { 0 } else { 3 },
             .Err(e) => {
-                let _ = print_line("failed ${kbs_store.status(e)}")
+                let _ = print_line("failed ${supergranular_store.status(e)}")
                 1
             },
         }

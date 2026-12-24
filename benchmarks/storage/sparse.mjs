@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { encodeKey, openStorage } from "../../packages/storage/dist/index.js";
 
-const dir = await mkdtemp(join(tmpdir(), "kbs-sparse-"));
+const dir = await mkdtemp(join(tmpdir(), "supergranular-sparse-"));
 try {
   const s = await openStorage({ path: join(dir, "db") });
   const key = (i) => encodeKey(String(i).padStart(8, "0"));

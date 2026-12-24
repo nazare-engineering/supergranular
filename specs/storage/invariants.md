@@ -1,4 +1,4 @@
-# KBS/storage invariants v1
+# Supergranular/storage invariants v1
 
 - Head always references a present, hash-valid revision block.
 - Every retained revision references a present, hash-valid tree root.

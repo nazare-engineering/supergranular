@@ -1,7 +1,7 @@
 # Blood SQLite spike
 
 Tests whether one Blood storage package can run both as a native program and inside a Durable
-Object. It has the whole `@kbs/storage` engine: blocks, trees, revisions, commits, history, diffs,
+Object. It has the whole `@supergranular/storage` engine: blocks, trees, revisions, commits, history, diffs,
 snapshots and garbage collection. Files and revision ids are the same as TypeScript's.
 `packages/storage` still uses its TypeScript engine.
 
@@ -13,20 +13,20 @@ snapshots and garbage collection. Files and revision ids are the same as TypeScr
 
 | Path | What it is |
 |---|---|
-| `store/` | The shared KBS code. It reaches SQLite only through its `Sql` service |
+| `store/` | The shared Supergranular code. It reaches SQLite only through its `Sql` service |
 | `store/tree.blood` | The tree code, ported from `packages/storage/src/prolly.ts` |
 | `store/engine.blood` | Revisions, commits, history and garbage collection, ported from `engine.ts` |
 | `native/` | A command-line program that runs `store` on a file with `bsqlite`, Blood's own SQLite |
 | `wasm/` | `store` as Wasm. It imports four SQL functions from its host |
 | `host.mjs` | Connects the Wasm module to Node's or a Durable Object's SQLite |
-| `storage.mjs` | The `Storage` interface of `@kbs/storage`, on top of `host.mjs` |
+| `storage.mjs` | The `Storage` interface of `@supergranular/storage`, on top of `host.mjs` |
 | `node.mjs` | `openStorage` and `createMemoryStorage` for Node |
 | `worker/` | The Durable Object and its tests |
 | `scenarios.mjs` | The checks that every host must pass |
 | `tree-scenarios.mjs` | More of them, comparing trees with the TypeScript ones |
 | `engine-scenarios.mjs` | Compares revisions, history and garbage collection with TypeScript |
 | `storage-scenarios.mjs` | Compares the `Storage` interface with TypeScript |
-| `use-blood.mjs` | Runs `@kbs/storage`'s own tests on this engine |
+| `use-blood.mjs` | Runs `@supergranular/storage`'s own tests on this engine |
 | `benchmark.mjs` | Times the same tree operations on every host |
 
 The Wasm build doesn't use `bsqlite`: in Wasm, that package has no durable storage. Each host starts
@@ -59,7 +59,7 @@ On a Mac, download the Wasm module from CI. The native tests are skipped there.
 
 ```sh
 rm -rf blood/sqlite-spike/dist
-gh run download RUN_ID -n kbs-sqlite-spike -D blood/sqlite-spike
+gh run download RUN_ID -n supergranular-sqlite-spike -D blood/sqlite-spike
 ```
 
 Then, from the repository root:
@@ -94,7 +94,7 @@ pnpm exec wrangler login
 pnpm exec wrangler deploy --config wrangler.benchmark.jsonc
 openssl rand -hex 32 # Use this as the token.
 pnpm exec wrangler secret put BENCHMARK_TOKEN --config wrangler.benchmark.jsonc
-curl -X POST -H "Authorization: Bearer TOKEN" https://kbs-storage-benchmark.SUBDOMAIN.workers.dev
+curl -X POST -H "Authorization: Bearer TOKEN" https://supergranular-storage-benchmark.SUBDOMAIN.workers.dev
 pnpm exec wrangler delete --config wrangler.benchmark.jsonc # When finished.
 ```
 

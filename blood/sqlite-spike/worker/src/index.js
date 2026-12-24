@@ -1,12 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
-import module from "../../dist/kbs-sqlite.wasm";
+import module from "../../dist/supergranular-sqlite.wasm";
 import { withEngine } from "../../engine-scenarios.mjs";
 import { createStore } from "../../host.mjs";
 import { createStorage } from "../../storage.mjs";
 import { openDatabase } from "./database.js";
 
-/** One KBS store. Blood runs as Wasm inside the object and uses its built-in SQLite. */
-export class KbsStore extends DurableObject {
+/** One Supergranular store. Blood runs as Wasm inside the object and uses its built-in SQLite. */
+export class SupergranularStore extends DurableObject {
   #store;
   #database;
 
@@ -72,5 +72,5 @@ export class KbsStore extends DurableObject {
 }
 
 export default {
-  fetch: () => new Response("KBS SQLite spike"),
+  fetch: () => new Response("Supergranular SQLite spike"),
 };

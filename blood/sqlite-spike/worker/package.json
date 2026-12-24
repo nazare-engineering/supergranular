@@ -1,5 +1,5 @@
 {
-  "name": "kbs-sqlite-spike-worker",
+  "name": "supergranular-sqlite-spike-worker",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.18.0",

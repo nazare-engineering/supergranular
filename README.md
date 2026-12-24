@@ -1,12 +1,12 @@
-# KBS
+# Supergranular
 
-Standalone pnpm workspace for KBS packages.
+Standalone pnpm workspace for Supergranular packages.
 
 ## Packages
 
-- `@kbs/storage` — versioned binary KV semantics and in-memory reference implementation
-- `@kbs/graph` — graph primitives
-- `@kbs/compute` — computation primitives
+- `@supergranular/storage` — versioned binary KV semantics and in-memory reference implementation
+- `@supergranular/graph` — graph primitives
+- `@supergranular/compute` — computation primitives
 
 Each package exposes only its compiled `dist/index.js` entry point and matching TypeScript declarations.
 
@@ -28,11 +28,11 @@ The root TypeScript build watches all package projects and writes JavaScript, so
 Consumers import public package interfaces:
 
 ```typescript
-import {} from "@kbs/storage";
+import {} from "@supergranular/storage";
 ```
 
 Do not import from package `src/` directories.
 
 ## Storage status
 
-`@kbs/storage` v0.1 implements immutable revisions, snapshots, optimistic commits, scans, history, diffs, stable binary blocks, deterministic Prolly Trees, in-memory and SQLite persistence, defensive byte ownership, typed errors, retention, and garbage collection.
+`@supergranular/storage` v0.1 implements immutable revisions, snapshots, optimistic commits, scans, history, diffs, stable binary blocks, deterministic Prolly Trees, in-memory and SQLite persistence, defensive byte ownership, typed errors, retention, and garbage collection.

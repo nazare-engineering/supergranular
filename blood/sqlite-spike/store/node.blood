@@ -2,12 +2,12 @@
 ///
 /// Spec: specs/storage/binary-format.md and algorithms.md. A leaf maps keys to encoded values. An
 /// internal node maps each child's largest key to the child's hash.
-namespace kbs_store
+namespace supergranular_store
 
 const LEAF: u8 = 1
 const INTERNAL: u8 = 2
 const PAYLOAD: u8 = 4
-const MAGIC: [u8; 4] = b"KBS\x02"
+const MAGIC: [u8; 4] = b"SGR\x02"
 /// Magic and block type.
 const HEADER_LENGTH: u64 = 5
 /// Values of this size or more get a block of their own.

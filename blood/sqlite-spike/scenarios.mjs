@@ -1,6 +1,6 @@
 // The same checks for every host. `open()` returns a store, and `reopen()` one with fresh memory on
 // the same data. Methods may be async.
-const DOMAIN = new TextEncoder().encode("KBS/storage/block/v2\0");
+const DOMAIN = new TextEncoder().encode("supergranular/storage/block/v2\0");
 
 export async function blockHash(data) {
   const input = new Uint8Array(DOMAIN.length + data.length);

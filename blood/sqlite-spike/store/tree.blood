@@ -2,7 +2,7 @@
 ///
 /// The same edits give the same root and the same blocks as TypeScript. Ranges are `lower <= key <
 /// upper`, and an empty `upper` means no limit.
-namespace kbs_store
+namespace supergranular_store
 
 priv const PUT: u8 = 1
 priv const DELETE: u8 = 0

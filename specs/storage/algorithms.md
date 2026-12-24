@@ -1,4 +1,4 @@
-# KBS/storage algorithms v2
+# Supergranular/storage algorithms v2
 
 ## Prolly tree construction
 

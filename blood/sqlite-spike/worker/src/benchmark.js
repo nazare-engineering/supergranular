@@ -1,10 +1,10 @@
-// Times KBS storage in a real Durable Object. See "Benchmark on Cloudflare" in ../../README.md.
+// Times Supergranular storage in a real Durable Object. See "Benchmark on Cloudflare" in ../../README.md.
 //
 // On Cloudflare the clock stands still while code runs, so the object can't time itself. The Worker
 // times its calls instead. Those times include the trip to the object and, for writes, the wait until
 // Cloudflare has saved them.
 import { DurableObject } from "cloudflare:workers";
-import module from "../../dist/kbs-sqlite.wasm";
+import module from "../../dist/supergranular-sqlite.wasm";
 import { createStorage } from "../../storage.mjs";
 import { openDatabase } from "./database.js";
 

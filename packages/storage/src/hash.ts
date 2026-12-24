@@ -3,7 +3,7 @@ import { FORMAT_VERSION } from "./format.js";
 import type { Bytes, Hash } from "./types.js";
 
 const DOMAIN = new TextEncoder().encode(
-  `KBS/storage/block/v${FORMAT_VERSION}\0`,
+  `supergranular/storage/block/v${FORMAT_VERSION}\0`,
 );
 
 export function hashBlock(data: Bytes): Hash {

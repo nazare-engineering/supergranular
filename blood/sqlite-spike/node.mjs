@@ -5,7 +5,7 @@ import { StorageException } from "../../packages/storage/dist/errors.js";
 import { createStorage } from "./storage.mjs";
 
 const module = new WebAssembly.Module(
-  readFileSync(new URL("dist/kbs-sqlite.wasm", import.meta.url)),
+  readFileSync(new URL("dist/supergranular-sqlite.wasm", import.meta.url)),
 );
 
 export async function openStorage({ path, clock }) {

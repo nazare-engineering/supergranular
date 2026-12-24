@@ -1,4 +1,4 @@
-# Separate from the main workspace, so KBS itself never installs these packages.
+# Separate from the main workspace, so Supergranular itself never installs these packages.
 packages:
   - .
 # Their install scripts only check the prebuilt binaries, so don't run them.

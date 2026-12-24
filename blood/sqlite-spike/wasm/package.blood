@@ -1,10 +1,10 @@
-/// `kbs_store` as a Wasm module. The host provides SQLite through the `kbs_sql_*` imports.
+/// `supergranular_store` as a Wasm module. The host provides SQLite through the `supergranular_sql_*` imports.
 Package {
-    name: "kbs_sqlite_wasm"
+    name: "supergranular_sqlite_wasm"
     caps: []
-    deps: [Dep { name: "kbs_store" }]
+    deps: [Dep { name: "supergranular_store" }]
     ffi: Ffi {
-        symbols: ["kbs_*"]
+        symbols: ["supergranular_*"]
         common: Link { ld_flags: ["--allow-undefined"] }
     }
 }

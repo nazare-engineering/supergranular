@@ -1,11 +1,13 @@
 {
-  "name": "kbs-sqlite-spike",
+  "name": "supergranular-sqlite-spike",
   "main": "src/index.js",
   "compatibility_date": "2026-12-17",
   // Only the tests need Node's APIs, to run the TypeScript tree code.
   "compatibility_flags": ["nodejs_compat"],
   "durable_objects": {
-    "bindings": [{ "name": "KBS", "class_name": "KbsStore" }]
+    "bindings": [
+      { "name": "SUPERGRANULAR", "class_name": "SupergranularStore" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["KbsStore"] }]
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SupergranularStore"] }]
 }

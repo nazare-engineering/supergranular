@@ -81,7 +81,7 @@ class MeasuredSqlite extends SqlitePersistence {
 }
 
 async function run() {
-  const dir = await mkdtemp(join(tmpdir(), "kbs-geo-"));
+  const dir = await mkdtemp(join(tmpdir(), "supergranular-geo-"));
   const path = join(dir, "bench.db");
   let storage;
   let persistence;

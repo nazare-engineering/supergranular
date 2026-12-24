@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 
-// Replay exact KBS block traffic, not 7,809 direct SQL key/value inserts.
+// Replay exact Supergranular block traffic, not 7,809 direct SQL key/value inserts.
 export function replayRawSqlite(path, trace) {
   const db = new DatabaseSync(path);
   try {

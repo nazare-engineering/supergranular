@@ -1,6 +1,6 @@
-# KBS storage core in Blood (spike)
+# Supergranular storage core in Blood (spike)
 
-`hashBlock` and leaf encoding, compiled to WebAssembly and checked against `conformance/storage/v2.json` and the TypeScript reference. `@kbs/storage` does not use this. Blood is pre-alpha; don't ship it.
+`hashBlock` and leaf encoding, compiled to WebAssembly and checked against `conformance/storage/v2.json` and the TypeScript reference. `@supergranular/storage` does not use this. Blood is pre-alpha; don't ship it.
 
 **Build on Linux x86-64** (CI or the dev container):
 
@@ -13,7 +13,7 @@ scripts/blood/build-wasm.sh
 
 ```bash
 gh run download "$(gh run list --workflow blood-wasm.yml --branch "$(git branch --show-current)" --status success --limit 1 --json databaseId --jq '.[0].databaseId')" \
-  --name kbs-core-wasm --dir blood/storage-core/dist
+  --name supergranular-core-wasm --dir blood/storage-core/dist
 pnpm build && pnpm test:wasm
 ```
 

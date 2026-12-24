@@ -1,11 +1,11 @@
-/// KBS block and root storage, written against a small SQL service so that the same code runs on
+/// Supergranular block and root storage, written against a small SQL service so that the same code runs on
 /// `bsqlite` in a native program and on a Durable Object's SQLite through Wasm.
 ///
 /// The tables match packages/storage/src/persistence-sqlite.ts, so both can open the same file.
-namespace kbs_store
+namespace supergranular_store
 
 pub const HASH_LENGTH: u64 = 32
-priv const HASH_DOMAIN: [u8; 21] = b"KBS/storage/block/v2\x00"
+priv const HASH_DOMAIN: [u8; 31] = b"supergranular/storage/block/v2\x00"
 
 @derive(Copy, Eq, Show)
 pub enum Failure {
@@ -36,7 +36,7 @@ pub fn status(failure: Failure) -> i32 {
     }
 }
 
-/// What KBS needs from SQLite. Every `?` binds a BLOB.
+/// What Supergranular needs from SQLite. Every `?` binds a BLOB.
 pub service Sql {
     fn exec(sql: str) fails { Failure }
     /// Runs one statement and returns how many rows it changed.

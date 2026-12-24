@@ -1,11 +1,11 @@
-namespace kbs_core
+namespace supergranular_core
 
 // Expected bytes come from conformance/storage/v2.json.
 
 test "the empty leaf matches its portable vector" {
     let leaf: [u8; 9] = [0u8; 9]
     assert encode_leaf(b"", mut leaf) == OK
-    assert std.bytes.eq(leaf, b"KBS\x02\x01\x00\x00\x00\x00")
+    assert std.bytes.eq(leaf, b"SGR\x02\x01\x00\x00\x00\x00")
 
     let hash: [u8; 32] = [0u8; 32]
     assert hash_block(leaf, mut hash) == OK

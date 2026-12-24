@@ -1,5 +1,5 @@
-// Checks kbs-core.wasm against the portable vectors and the TypeScript reference.
-// Needs `pnpm build` and a kbs-core.wasm from CI or scripts/blood/build-wasm.sh.
+// Checks supergranular-core.wasm against the portable vectors and the TypeScript reference.
+// Needs `pnpm build` and a supergranular-core.wasm from CI or scripts/blood/build-wasm.sh.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -10,7 +10,8 @@ import { hashBlock } from "../../packages/storage/dist/hash.js";
 import { loadCore } from "./host.mjs";
 
 const wasm = await readFile(
-  process.env.KBS_CORE_WASM ?? new URL("dist/kbs-core.wasm", import.meta.url),
+  process.env.SUPERGRANULAR_CORE_WASM ??
+    new URL("dist/supergranular-core.wasm", import.meta.url),
 );
 const { vectors } = JSON.parse(
   await readFile(
@@ -37,7 +38,7 @@ test("hashes every portable vector", () => {
   }
   const { length, repeatByte, hash } = vectors.payload;
   const payload = Buffer.concat([
-    Buffer.from("4b42530204", "hex"),
+    Buffer.from("5347520204", "hex"),
     Buffer.alloc(length, repeatByte),
   ]);
   assert.equal(hex(core.hashBlock(payload)), hash, "payload");

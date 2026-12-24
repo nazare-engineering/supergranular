@@ -1,4 +1,4 @@
-// Runs kbs-sqlite.wasm on a host's SQLite. Works in Node and in Cloudflare Workers.
+// Runs supergranular-sqlite.wasm on a host's SQLite. Works in Node and in Cloudflare Workers.
 const FAILURES = {
   [-2]: "database",
   [-3]: "conflict",
@@ -26,7 +26,7 @@ export class StoreFailure extends Error {}
 export function createStore(module, mainSql, transaction) {
   let sql = mainSql;
   let api;
-  let value; // Kept between kbs_sql_get and kbs_sql_take.
+  let value; // Kept between supergranular_sql_get and supergranular_sql_take.
   let hostError;
   let trapped = false;
 
@@ -46,18 +46,18 @@ export function createStore(module, mainSql, transaction) {
     };
 
   const env = {
-    kbs_sql_exec: guard((s, sn) => {
+    supergranular_sql_exec: guard((s, sn) => {
       sql.exec(text(s, sn));
       return 1;
     }),
-    kbs_sql_run: guard((s, sn, a, an, b, bn) =>
+    supergranular_sql_run: guard((s, sn, a, an, b, bn) =>
       sql.run(text(s, sn), copyOut(a, an), copyOut(b, bn)),
     ),
-    kbs_sql_get: guard((s, sn, a, an) => {
+    supergranular_sql_get: guard((s, sn, a, an) => {
       value = sql.get(text(s, sn), copyOut(a, an));
       return value ? value.length : NOT_FOUND;
     }),
-    kbs_sql_take: (ptr, length) => {
+    supergranular_sql_take: (ptr, length) => {
       new Uint8Array(api.memory.buffer, ptr >>> 0, length >>> 0).set(value);
       value = undefined;
     },
@@ -144,10 +144,10 @@ export function createStore(module, mainSql, transaction) {
      * Creates the store if it's new, and returns the head revision's id. This and the next three
      * throw a StoreFailure. Run `open`, `commit` and `collectGarbage` in a transaction.
      */
-    open: (timestamp) => call("kbs_open", [timestamp], 32).output,
+    open: (timestamp) => call("supergranular_open", [timestamp], 32).output,
     commit: (expected, edits, metadata, timestamp) =>
       call(
-        "kbs_commit",
+        "supergranular_commit",
         [
           expected,
           frameEdits(edits),
@@ -160,12 +160,16 @@ export function createStore(module, mainSql, transaction) {
     /** Up to `limit` revisions, newest first. */
     history: (from, limit = NO_LIMIT) =>
       parseHistory(
-        read("kbs_history", [from, limit], limit === 1 ? 1024 : 16 * 1024),
+        read(
+          "supergranular_history",
+          [from, limit],
+          limit === 1 ? 1024 : 16 * 1024,
+        ),
       ),
     /** `pinned` lists tree roots to keep for open snapshots. */
     collectGarbage({ keepLatest = KEEP_ALL, retain = [], pinned = [] } = {}) {
       const { output } = call(
-        "kbs_collect_garbage",
+        "supergranular_collect_garbage",
         [BigInt(keepLatest), joinHashes(retain), joinHashes(pinned)],
         32,
       );
@@ -179,13 +183,13 @@ export function createStore(module, mainSql, transaction) {
         scannedBlocks,
       };
     },
-    createTables: () => void call("kbs_create_tables", []),
-    readRoot: (name) => read("kbs_read_root", [encode(name)], 32),
-    readBlock: (hash) => read("kbs_read_block", [hash], 16 * 1024),
+    createTables: () => void call("supergranular_create_tables", []),
+    readRoot: (name) => read("supergranular_read_root", [encode(name)], 32),
+    readBlock: (hash) => read("supergranular_read_block", [hash], 16 * 1024),
     /** Returns "ok", or why nothing was saved. */
     publish: (name, expected, next, blocks) =>
       write(() => {
-        call("kbs_publish", [
+        call("supergranular_publish", [
           encode(name),
           expected ?? new Uint8Array(),
           next,
@@ -198,12 +202,12 @@ export function createStore(module, mainSql, transaction) {
       write(
         () =>
           call(
-            "kbs_apply",
+            "supergranular_apply",
             [encode(name), expected ?? new Uint8Array(), frameEdits(edits)],
             32,
           ).output,
       ),
-    get: (root, key) => read("kbs_get", [root, key], 1024),
+    get: (root, key) => read("supergranular_get", [root, key], 1024),
     /**
      * Entries with `lower <= key < upper`. Leave out a bound for no limit. Stops after the entry that
      * brings the result to `maxBytes`, counting 8 bytes for each entry's lengths.
@@ -220,7 +224,7 @@ export function createStore(module, mainSql, transaction) {
     ) =>
       parseEntries(
         read(
-          "kbs_scan",
+          "supergranular_scan",
           [
             root,
             lower ?? NONE,
@@ -234,7 +238,11 @@ export function createStore(module, mainSql, transaction) {
       ),
     diff: (from, to, { lower, upper } = {}) =>
       parseChanges(
-        read("kbs_diff", [from, to, lower ?? NONE, upper ?? NONE], 64 * 1024),
+        read(
+          "supergranular_diff",
+          [from, to, lower ?? NONE, upper ?? NONE],
+          64 * 1024,
+        ),
       ),
   };
 }

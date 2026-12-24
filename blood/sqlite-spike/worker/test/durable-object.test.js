@@ -13,7 +13,7 @@ describe("Wasm in a Durable Object", () => {
     ...engineScenarios,
   })) {
     test(name, async () => {
-      const store = env.KBS.getByName(name);
+      const store = env.SUPERGRANULAR.getByName(name);
       await scenario({
         open: () => store,
         // Drops the object's memory, including the Wasm instance. Only SQLite survives.
@@ -26,13 +26,13 @@ describe("Wasm in a Durable Object", () => {
   }
 
   test("offers the Storage interface inside the object", async () => {
-    await runInDurableObject(env.KBS.getByName("storage"), (object) =>
+    await runInDurableObject(env.SUPERGRANULAR.getByName("storage"), (object) =>
       matchesTypeScript(object.openStorage()),
     );
   });
 
   test("keeps its data in the object's own SQLite", async () => {
-    const store = env.KBS.getByName("inspect");
+    const store = env.SUPERGRANULAR.getByName("inspect");
     await store.readRoot("head");
     await runInDurableObject(store, (_, state) => {
       const tables = state.storage.sql

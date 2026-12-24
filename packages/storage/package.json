@@ -1,7 +1,7 @@
 {
-  "name": "@kbs/storage",
+  "name": "@supergranular/storage",
   "version": "0.1.0",
-  "description": "Storage interfaces and implementations for KBS.",
+  "description": "Storage interfaces and implementations for Supergranular.",
   "license": "UNLICENSED",
   "type": "module",
   "engines": {

@@ -4,8 +4,13 @@
 ///     kbs-sqlite root DB NAME
 ///     kbs-sqlite block DB HASH OUTPUT_FILE
 ///     kbs-sqlite publish DB NAME EXPECTED_HASH|- NEXT_HASH BLOCKS_FILE
+///     kbs-sqlite apply DB NAME EXPECTED_HASH|- EDITS_FILE
+///     kbs-sqlite get DB ROOT KEY OUTPUT_FILE
+///     kbs-sqlite scan DB ROOT LOWER|- UPPER|- forward|reverse LIMIT OUTPUT_FILE
+///     kbs-sqlite diff DB FROM TO LOWER|- UPPER|- OUTPUT_FILE
+///     kbs-sqlite bench DB NAME OPERATIONS_FILE
 ///
-/// Prints one line: `ok`, `none`, a hash, or `failed` and a `kbs_store.status` code.
+/// Hashes and keys are hex. Prints one line: `ok`, `none`, a hash, or `failed` and a `kbs_store.status` code.
 namespace kbs_sqlite_native
 
 /// `kbs_store.Sql` on a file. One connection, closed when the layer's scope ends.
@@ -96,6 +101,64 @@ priv fn publish(name: [u8], expected: [u8], next: [u8], blocks: [u8]) needs { kb
     }
 }
 
+/// Runs `kbs_store.apply` in one transaction.
+priv fn apply(name: [u8], expected: [u8], edits: [u8]) -> [u8; 32] needs { kbs_store.Sql } fails { kbs_store.Failure } {
+    kbs_store.Sql.exec("BEGIN IMMEDIATE")?
+    match (try kbs_store.apply(name, expected, edits)) {
+        .Ok(root) => {
+            kbs_store.Sql.exec("COMMIT")?
+            root
+        },
+        .Err(e) => {
+            kbs_store.Sql.exec("ROLLBACK")?
+            fail e
+        },
+    }
+}
+
+/// Times operations in one process. Returns each one's nanoseconds, then the final root.
+///
+/// The file repeats `u32 length || kind || body`. Kind 0 applies the edits in `body`, kind 1 gets the
+/// key in `body`, and kind 2 scans 100 entries from the key in `body`.
+priv fn bench(name: [u8], operations: [u8]) -> str needs { kbs_store.Sql } fails { kbs_store.Failure } {
+    let line: str = ""
+    let root: Vec<u8> = []
+    let found: u64 = 0
+    let r = std.bytes.Reader.new(operations)
+    while !r.is_empty() {
+        let .Some(length) = r.u32_be() else { fail kbs_store.Failure.BadInput }
+        let .Some(operation) = r.take(length.to_u64()) else { fail kbs_store.Failure.BadInput }
+        if operation.len() == 0 { fail kbs_store.Failure.BadInput }
+        let body = operation[1..]
+        let start = std.perf.now_ns()
+        if operation[0] == 0 {
+            root = apply(name, root, body)?.to_vec()
+        } else if operation[0] == 1 {
+            if kbs_store.get(root, body)? is .Some(value) { found += value.len() }
+        } else {
+            found += kbs_store.scan(root, body, [], false, 100)?.len()
+        }
+        let elapsed = std.perf.now_ns() - start
+        line.push("$elapsed ")
+    }
+    line.push("$found ")
+    line.push(std.enc.hex_str(root))
+    line
+}
+
+priv fn write_file(path: str, data: Vec<u8>) needs { std.sys.Fs } fails { kbs_store.Failure } {
+    match (try std.sys.Fs.write(path, data)) {
+        .Ok(_) => (),
+        .Err(_) => fail kbs_store.Failure.BadInput,
+    }
+}
+
+/// Decodes hex, where `-` means empty.
+priv fn optional(text: str) -> Vec<u8> fails { kbs_store.Failure } {
+    if text == "-" { return [] }
+    unhex(text)?
+}
+
 priv fn unhex(text: str) -> Vec<u8> fails { kbs_store.Failure } {
     match move (try std.enc.hex_decode_vec(text)) {
         .Ok(bytes) => bytes,
@@ -123,17 +186,38 @@ priv fn command(args: Vec<str>) -> str needs { kbs_store.Sql, std.sys.Fs } fails
     if args[0] == "block" && args.len() == 4 {
         let hash = unhex(args[2])?
         let .Some(data) = kbs_store.read_block(hash)? else { return "none" }
-        match (try std.sys.Fs.write(args[3], data)) {
-            .Ok(_) => return "ok",
-            .Err(_) => fail kbs_store.Failure.BadInput,
-        }
+        write_file(args[3], data)?
+        return "ok"
     }
     if args[0] == "publish" && args.len() == 6 {
-        let expected: Vec<u8> = if args[3] == "-" { [] } else { unhex(args[3])? }
+        let expected = optional(args[3])?
         let next = unhex(args[4])?
         let blocks = read_file(args[5])?
         publish(args[2], expected, next, blocks)?
         return "ok"
+    }
+    if args[0] == "apply" && args.len() == 5 {
+        return std.enc.hex_str(apply(args[2], optional(args[3])?, read_file(args[4])?)?)
+    }
+    if args[0] == "get" && args.len() == 5 {
+        let .Some(value) = kbs_store.get(unhex(args[2])?, optional(args[3])?)? else { return "none" }
+        write_file(args[4], value)?
+        return "ok"
+    }
+    if args[0] == "scan" && args.len() == 8 {
+        let .Some(limit) = args[6].parse_u64() else { fail kbs_store.Failure.BadInput }
+        let found = kbs_store.scan(unhex(args[2])?, optional(args[3])?, optional(args[4])?, args[5] == "reverse", limit)?
+        write_file(args[7], found)?
+        return "ok"
+    }
+    if args[0] == "diff" && args.len() == 7 {
+        let changes = kbs_store.diff(unhex(args[2])?, unhex(args[3])?, optional(args[4])?, optional(args[5])?)?
+        write_file(args[6], changes)?
+        return "ok"
+    }
+    if args[0] == "bench" && args.len() == 4 {
+        kbs_store.create_tables()?
+        return bench(args[2], read_file(args[3])?)?
     }
     fail kbs_store.Failure.BadInput
 }

@@ -79,25 +79,35 @@ pub fn read_block(hash: [u8]) -> Option<Vec<u8>> needs { Sql } fails { Failure }
 /// root doesn't exist yet. `blocks` repeats `u32 length || data`, big-endian, with no empty blocks.
 pub fn publish(name: [u8], expected: [u8], next: [u8], blocks: [u8]) needs { Sql } fails { Failure } {
     if next.len() != HASH_LENGTH { fail .BadInput }
-    let unmoved = match read_root(name)? {
-        .Some(current) => std.bytes.eq(current, expected),
-        .None => expected.len() == 0,
-    }
-    if !unmoved { fail .Conflict }
-
+    expect_root(name, expected)?
     let r = std.bytes.Reader.new(blocks)
     while !r.is_empty() {
         let .Some(length) = r.u32_be() else { fail .BadInput }
         let start = r.pos()
         if length == 0 || r.skip(length.to_u64()) is .None { fail .BadInput }
         let end = r.pos()
-        let hash = block_hash(blocks[start..end])
-        if Sql.run(INSERT_BLOCK, hash, blocks[start..end])? == 0 {
-            let .Some(saved) = Sql.get(SELECT_BLOCK, hash)? else { fail .Corrupt }
-            if !std.bytes.eq(saved, blocks[start..end]) { fail .Corrupt }
-        }
+        insert_block(block_hash(blocks[start..end]), blocks[start..end])?
     }
+    set_root(name, next)?
+}
 
+/// Fails unless the root is still `expected`, where empty means that it doesn't exist.
+priv fn expect_root(name: [u8], expected: [u8]) needs { Sql } fails { Failure } {
+    let unmoved = match read_root(name)? {
+        .Some(current) => std.bytes.eq(current, expected),
+        .None => expected.len() == 0,
+    }
+    if !unmoved { fail .Conflict }
+}
+
+priv fn insert_block(hash: [u8], data: [u8]) needs { Sql } fails { Failure } {
+    if Sql.run(INSERT_BLOCK, hash, data)? == 0 {
+        let .Some(saved) = Sql.get(SELECT_BLOCK, hash)? else { fail .Corrupt }
+        if !std.bytes.eq(saved, data) { fail .Corrupt }
+    }
+}
+
+priv fn set_root(name: [u8], next: [u8]) needs { Sql } fails { Failure } {
     if Sql.get(SELECT_BLOCK, next)? is .None { fail .MissingBlock }
     let _ = Sql.run(SET_ROOT, name, next)?
 }

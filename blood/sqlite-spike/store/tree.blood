@@ -1,0 +1,436 @@
+/// Prolly trees over `Sql`: a port of packages/storage/src/prolly.ts and payload.ts.
+///
+/// The same edits give the same root and the same blocks as TypeScript. Ranges are `lower <= key <
+/// upper`, and an empty `upper` means no limit.
+namespace kbs_store
+
+priv const PUT: u8 = 1
+priv const DELETE: u8 = 0
+/// Larger batches skip `rewrite` and rebuild from the list of leaves.
+priv const SPARSE_EDITS: u64 = 32
+
+/// One change to a key. The key and the encoded value are in `Edits.bytes`.
+@derive(Copy)
+priv struct Edit { put: bool, at: Item }
+
+/// Changes sorted by key, with one per key.
+priv struct Edits { bytes: Vec<u8>, list: Vec<Edit> }
+
+priv fn Edits.key(e: Edits, i: u64) -> [u8] { e.bytes[e.list[i].at.key_start..e.list[i].at.key_end] }
+
+priv fn Edits.value(e: Edits, i: u64) -> [u8] { e.bytes[e.list[i].at.value_start..e.list[i].at.value_end] }
+
+/// The end of the edits in `from..to` whose keys are at most `max_key`.
+priv fn Edits.end_within(e: Edits, max_key: [u8], from: u64, to: u64) -> u64 {
+    let i = from
+    while i < to && !less(max_key, e.key(i)) { i += 1 }
+    i
+}
+
+/// Applies `edits` to the tree at root `name`, publishes the result and returns its hash.
+///
+/// Call this inside a transaction, and roll it back if this fails. An empty `expected` means the
+/// root doesn't exist yet. `edits` repeats `1 || key || value` to put or `0 || key` to delete, where
+/// keys and values are `u32 length || bytes`, big-endian. The last edit of a key wins.
+pub fn apply(name: [u8], expected: [u8], edits: [u8]) -> [u8; 32] needs { Sql } fails { Failure } {
+    expect_root(name, expected)?
+    let blocks: Vec<Chunk> = []
+    let parsed = parse_edits(edits, mut blocks)?
+    let next = if expected.len() == 0 {
+        let c = Chunker.new(true)
+        merge(Node { leaf: true, data: [], items: [] }, parsed, 0, parsed.list.len(), mut c)
+        c.flush()
+        let known: Set<[u8; 32]> = Set.new<[u8; 32]>()
+        finish(move c.chunks, known, mut blocks)
+    } else {
+        mutate(to_hash(expected), parsed, mut blocks)?
+    }
+    for block in blocks { insert_block(block.hash, block.data)? }
+    set_root(name, next)?
+    next
+}
+
+/// Sorts the edits and encodes their values. Large values become payload blocks.
+priv fn parse_edits(input: [u8], mut blocks: Vec<Chunk>) -> Edits fails { Failure } {
+    let raw: Vec<Edit> = []
+    let r = std.bytes.Reader.new(input)
+    while r.u8() is .Some(kind) {
+        if kind != PUT && kind != DELETE { fail .BadInput }
+        let key = read_span(input, mut r)?
+        let value = if kind == PUT { read_span(input, mut r)? } else { (0u64, 0u64) }
+        raw.push(Edit {
+            put: kind == PUT,
+            at: Item { key_start: key.0, key_end: key.1, value_start: value.0, value_end: value.1 },
+        })
+    }
+    // The sort is stable, so the last edit of a key stays last.
+    raw.sort_by(|a: Edit, b: Edit| -> std.Ordering {
+        std.bytes.cmp(input[a.at.key_start..a.at.key_end], input[b.at.key_start..b.at.key_end])
+    })
+
+    let bytes: Vec<u8> = Vec.with_capacity_u8(input.len())
+    let list: Vec<Edit> = Vec.with_capacity<Edit>(raw.len())
+    for i in 0..raw.len() {
+        let at = raw[i].at
+        let key = input[at.key_start..at.key_end]
+        if i + 1 < raw.len() {
+            let after = raw[i + 1].at
+            if std.bytes.eq(key, input[after.key_start..after.key_end]) { continue }
+        }
+        let key_start = bytes.len()
+        bytes.push_bytes(key)
+        let value_start = bytes.len()
+        if raw[i].put { push_value(input[at.value_start..at.value_end], mut bytes, mut blocks) }
+        list.push(Edit {
+            put: raw[i].put,
+            at: Item { key_start, key_end: value_start, value_start, value_end: bytes.len() },
+        })
+    }
+    Edits { bytes: move bytes, list: move list }
+}
+
+/// Reads `u32 length || bytes` and returns where the bytes start and end.
+priv fn read_span(input: [u8], mut r: std.bytes.Reader) -> (u64, u64) fails { Failure } {
+    let .Some(length) = r.u32_be() else { fail .BadInput }
+    let start = r.pos()
+    if r.skip(length.to_u64()) is .None { fail .BadInput }
+    (start, r.pos())
+}
+
+priv fn push_value(value: [u8], mut bytes: Vec<u8>, mut blocks: Vec<Chunk>) {
+    if value.len() < PAYLOAD_THRESHOLD {
+        bytes.push(0)
+        bytes.push_bytes(value)
+        return
+    }
+    let data: Vec<u8> = Vec.with_capacity_u8(HEADER_LENGTH + value.len())
+    data.push_bytes(MAGIC)
+    data.push(PAYLOAD)
+    data.push_bytes(value)
+    let hash = block_hash(data)
+    bytes.push(1)
+    bytes.push_bytes(hash)
+    blocks.push(Chunk { max_key: [], hash, data: move data })
+}
+
+/// Returns the root after `edits`, and adds the blocks it needs to `blocks`.
+priv fn mutate(root: [u8; 32], edits: Edits, mut blocks: Vec<Chunk>) -> [u8; 32] needs { Sql } fails { Failure } {
+    let count = edits.list.len()
+    if count == 0 { return root }
+    let node = load_node(root)?
+    if !node.leaf && count <= SPARSE_EDITS {
+        let start = blocks.len()
+        if rewrite(root, node, edits, 0, count, true, mut blocks)? is .Some(next) { return next }
+        blocks.truncate(start)
+    }
+
+    let leaves: Vec<Chunk> = []
+    let known: Set<[u8; 32]> = Set.new<[u8; 32]>()
+    let _ = list_leaves(stored([], root), .None, mut leaves, mut known)?
+    let c = Chunker.new(true)
+    rechunk(leaves, edits, 0, count, mut c)?
+    c.flush()
+    finish(move c.chunks, known, mut blocks)
+}
+
+priv fn stored(max_key: [u8], hash: [u8; 32]) -> Chunk {
+    Chunk { max_key: max_key.to_vec(), hash, data: [] }
+}
+
+/// Lists the leaves below `at` and returns its height. All leaves have the same depth, so once
+/// `height` is known this doesn't read any more leaves.
+priv fn list_leaves(at: Chunk, height: Option<u64>, mut leaves: Vec<Chunk>, mut known: Set<[u8; 32]>) -> u64 needs { Sql } fails { Failure } {
+    let _ = known.insert(at.hash)
+    if height is .Some(0) {
+        leaves.push(stored(at.max_key, at.hash))
+        return 0
+    }
+    let node = load_node(at.hash)?
+    if node.leaf {
+        if height is .Some(_) { fail .Corrupt }
+        leaves.push(stored(at.max_key, at.hash))
+        return 0
+    }
+    let below: Option<u64> = match height {
+        .Some(h) => .Some(h - 1),
+        .None => .None,
+    }
+    for i in 0..node.len() {
+        below = .Some(list_leaves(stored(node.key(i), node.child(i)), below, mut leaves, mut known)?)
+    }
+    let .Some(h) = below else { fail .Corrupt }
+    h + 1
+}
+
+/// Merges `edits[from..to]` into the leaves they fall in. A leaf is kept as it is if it has no edits
+/// and starts where a new block starts.
+priv fn rechunk(leaves: Vec<Chunk>, edits: Edits, from: u64, to: u64, mut c: Chunker) needs { Sql } fails { Failure } {
+    let position = from
+    for i in 0..leaves.len() {
+        let start = position
+        position = if i + 1 == leaves.len() { to } else { edits.end_within(leaves[i].max_key, start, to) }
+        if start == position && c.count == 0 {
+            c.chunks.push(stored(leaves[i].max_key, leaves[i].hash))
+            continue
+        }
+        let node = load_node(leaves[i].hash)?
+        if !node.leaf { fail .Corrupt }
+        merge(node, edits, start, position, mut c)
+    }
+}
+
+/// Feeds a leaf's entries to `c` with `edits[from..to]` applied.
+priv fn merge(leaf: Node, edits: Edits, from: u64, to: u64, mut c: Chunker) {
+    let i: u64 = 0
+    let j = from
+    while i < leaf.len() || j < to {
+        let order = if i == leaf.len() { std.Ordering.Greater }
+            else if j == to { std.Ordering.Less }
+            else { std.bytes.cmp(leaf.key(i), edits.key(j)) }
+        if order is .Less {
+            c.push(leaf.key(i), leaf.value(i))
+            i += 1
+        } else {
+            if edits.list[j].put { c.push(edits.key(j), edits.value(j)) }
+            j += 1
+            if order is .Equal { i += 1 }
+        }
+    }
+}
+
+/// Builds the internal levels over `level` and returns the root.
+priv fn finish(move level: Vec<Chunk>, known: Set<[u8; 32]>, mut blocks: Vec<Chunk>) -> [u8; 32] {
+    if level.is_empty() {
+        let data = empty_node(true)
+        level.push(Chunk { max_key: [], hash: block_hash(data), data: move data })
+    }
+    while level.len() > 1 {
+        let c = Chunker.new(false)
+        for chunk in level { c.push(chunk.max_key, chunk.hash) }
+        c.flush()
+        keep_new(move level, known, mut blocks)
+        level = move c.chunks
+    }
+    let root = level[0].hash
+    keep_new(move level, known, mut blocks)
+    root
+}
+
+priv fn keep_new(move chunks: Vec<Chunk>, known: Set<[u8; 32]>, mut blocks: Vec<Chunk>) {
+    for chunk in move chunks {
+        if chunk.data.len() > 0 && !known.contains(chunk.hash) { blocks.push(move chunk) }
+    }
+}
+
+/// Tries to rewrite only the paths to the edited leaves. Returns the new hash, or `.None` if that
+/// would move a boundary outside this node. `last` means that nothing follows the node on its level.
+priv fn rewrite(hash: [u8; 32], node: Node, edits: Edits, from: u64, to: u64, last: bool, mut blocks: Vec<Chunk>) -> Option<[u8; 32]> needs { Sql } fails { Failure } {
+    if node.len() == 0 { return .None }
+    let max_key = node.key(node.len() - 1)
+    if node.leaf {
+        let c = Chunker.new(true)
+        merge(node, edits, from, to, mut c)
+        let .Some(chunk) = c.into_single(last) else { return .None }
+        if !std.bytes.eq(chunk.max_key, max_key) { return .None }
+        let next = chunk.hash
+        if next != hash { blocks.push(move chunk) }
+        return .Some(next)
+    }
+
+    if less(max_key, edits.key(to - 1)) { return .None }
+    let first_block = blocks.len()
+    let data = node.data.clone()
+    let position = from
+    for i in 0..node.len() {
+        if position == to { break }
+        let start = position
+        position = edits.end_within(node.key(i), start, to)
+        if start == position { continue }
+        let child_hash = node.child(i)
+        let child = load_node(child_hash)?
+        let child_last = last && i + 1 == node.len()
+        let .Some(next) = rewrite(child_hash, child, edits, start, position, child_last, mut blocks)? else {
+            if !child.leaf { return .None }
+            blocks.truncate(first_block)
+            return rechunk_children(node, edits, from, to, last, mut blocks)?
+        }
+        // Only the child's hash changes, so patch it in place.
+        let at = node.items[i].value_start
+        let _ = std.slice.copy_from(mut data.slice_mut(at, at + HASH_LENGTH), next)
+    }
+    let next = block_hash(data)
+    if next != hash { blocks.push(Chunk { max_key: [], hash: next, data: move data }) }
+    .Some(next)
+}
+
+/// Cuts all leaves below `node` again. Returns `.None` if the result no longer fits in one node with
+/// the same largest key.
+priv fn rechunk_children(node: Node, edits: Edits, from: u64, to: u64, last: bool, mut blocks: Vec<Chunk>) -> Option<[u8; 32]> needs { Sql } fails { Failure } {
+    let leaves: Vec<Chunk> = []
+    let known: Set<[u8; 32]> = Set.new<[u8; 32]>()
+    for i in 0..node.len() {
+        leaves.push(stored(node.key(i), node.child(i)))
+        let _ = known.insert(node.child(i))
+    }
+    let c = Chunker.new(true)
+    rechunk(leaves, edits, from, to, mut c)?
+    if c.count > 0 {
+        if !last { return .None }
+        c.flush()
+    }
+    let count = c.chunks.len()
+    if count < 2 || !std.bytes.eq(c.chunks[count - 1].max_key, node.key(node.len() - 1)) { return .None }
+
+    let parent = Chunker.new(false)
+    for chunk in c.chunks { parent.push(chunk.max_key, chunk.hash) }
+    let .Some(chunk) = parent.into_single(last) else { return .None }
+    let next = chunk.hash
+    keep_new(move c.chunks, known, mut blocks)
+    blocks.push(move chunk)
+    .Some(next)
+}
+
+/// Returns the value of `key` in the tree at `root`.
+pub fn get(root: [u8], key: [u8]) -> Option<Vec<u8>> needs { Sql } fails { Failure } {
+    let node = load_node(root)?
+    loop {
+        let i = node.lower_bound(key)
+        if i == node.len() { return .None }
+        if node.leaf {
+            if !std.bytes.eq(node.key(i), key) { return .None }
+            return .Some(decode_value(node.value(i))?)
+        }
+        node = load_node(node.child(i))?
+    }
+}
+
+/// Returns up to `limit` entries as repeated `key || value`, each `u32 length || bytes`.
+pub fn scan(root: [u8], lower: [u8], upper: [u8], reverse: bool, limit: u64) -> Vec<u8> needs { Sql } fails { Failure } {
+    let out: Vec<u8> = []
+    let remaining = limit
+    if limit > 0 { scan_node(root, lower, upper, reverse, mut remaining, mut out)? }
+    out
+}
+
+priv fn scan_node(hash: [u8], lower: [u8], upper: [u8], reverse: bool, mut remaining: u64, mut out: Vec<u8>) needs { Sql } fails { Failure } {
+    let node = load_node(hash)?
+    for j in 0..node.len() {
+        if remaining == 0 { return }
+        let i = if reverse { node.len() - 1 - j } else { j }
+        if node.leaf {
+            if !in_range(node.key(i), lower, upper) { continue }
+            push_span(mut out, node.key(i))
+            push_span(mut out, decode_value(node.value(i))?)
+            remaining -= 1
+        } else if overlaps(node, i, lower, upper) {
+            scan_node(node.child(i), lower, upper, reverse, mut remaining, mut out)?
+        }
+    }
+}
+
+priv fn in_range(key: [u8], lower: [u8], upper: [u8]) -> bool {
+    !less(key, lower) && (upper.len() == 0 || less(key, upper))
+}
+
+/// Whether child `i` can have keys in the range.
+priv fn overlaps(node: Node, i: u64, lower: [u8], upper: [u8]) -> bool {
+    if less(node.key(i), lower) { return false }
+    i == 0 || upper.len() == 0 || less(node.key(i - 1), upper)
+}
+
+priv fn push_span(mut out: Vec<u8>, bytes: [u8]) {
+    out.push_u32_be(bytes.len().to_u32())
+    out.push_bytes(bytes)
+}
+
+/// Returns the changes from one tree to another in key order: `1 || key || value` for added,
+/// `2 || key || value` for removed, and `3 || key || before || after` for modified.
+pub fn diff(from: [u8], to: [u8], lower: [u8], upper: [u8]) -> Vec<u8> needs { Sql } fails { Failure } {
+    let out: Vec<u8> = []
+    diff_nodes(from, to, lower, upper, mut out)?
+    out
+}
+
+priv fn diff_nodes(from: [u8], to: [u8], lower: [u8], upper: [u8], mut out: Vec<u8>) needs { Sql } fails { Failure } {
+    if std.bytes.eq(from, to) { return }
+    let a = load_node(from)?
+    let b = load_node(to)?
+    if same_partitions(a, b) {
+        for i in 0..a.len() {
+            if overlaps(a, i, lower, upper) { diff_nodes(a.child(i), b.child(i), lower, upper, mut out)? }
+        }
+        return
+    }
+    // The boundaries differ, so compare every entry below. This holds both sides in memory.
+    let left: Vec<Node> = []
+    let right: Vec<Node> = []
+    load_leaves(move a, lower, upper, mut left)?
+    load_leaves(move b, lower, upper, mut right)?
+    diff_leaves(left, right, lower, upper, mut out)?
+}
+
+priv fn same_partitions(a: Node, b: Node) -> bool {
+    if a.leaf || b.leaf || a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if !std.bytes.eq(a.key(i), b.key(i)) { return false }
+    }
+    true
+}
+
+priv fn load_leaves(move node: Node, lower: [u8], upper: [u8], mut leaves: Vec<Node>) needs { Sql } fails { Failure } {
+    if node.leaf {
+        if node.len() > 0 { leaves.push(move node) }
+        return
+    }
+    for i in 0..node.len() {
+        if overlaps(node, i, lower, upper) { load_leaves(load_node(node.child(i))?, lower, upper, mut leaves)? }
+    }
+}
+
+/// A position in a list of non-empty leaves.
+@derive(Copy)
+priv struct Place { leaf: u64, item: u64 }
+
+priv fn after(leaves: Vec<Node>, p: Place) -> Place {
+    if p.item + 1 < leaves[p.leaf].len() { return Place { leaf: p.leaf, item: p.item + 1 } }
+    Place { leaf: p.leaf + 1, item: 0 }
+}
+
+priv fn diff_leaves(left: Vec<Node>, right: Vec<Node>, lower: [u8], upper: [u8], mut out: Vec<u8>) needs { Sql } fails { Failure } {
+    let l = Place { leaf: 0, item: 0 }
+    let r = Place { leaf: 0, item: 0 }
+    while l.leaf < left.len() || r.leaf < right.len() {
+        let order = if l.leaf == left.len() { std.Ordering.Greater }
+            else if r.leaf == right.len() { std.Ordering.Less }
+            else { std.bytes.cmp(left[l.leaf].key(l.item), right[r.leaf].key(r.item)) }
+        if order is .Less {
+            let key = left[l.leaf].key(l.item)
+            if in_range(key, lower, upper) {
+                out.push(2)
+                push_span(mut out, key)
+                push_span(mut out, decode_value(left[l.leaf].value(l.item))?)
+            }
+            l = after(left, l)
+        } else if order is .Greater {
+            let key = right[r.leaf].key(r.item)
+            if in_range(key, lower, upper) {
+                out.push(1)
+                push_span(mut out, key)
+                push_span(mut out, decode_value(right[r.leaf].value(r.item))?)
+            }
+            r = after(right, r)
+        } else {
+            let key = left[l.leaf].key(l.item)
+            let before = left[l.leaf].value(l.item)
+            let now = right[r.leaf].value(r.item)
+            if !std.bytes.eq(before, now) && in_range(key, lower, upper) {
+                out.push(3)
+                push_span(mut out, key)
+                push_span(mut out, decode_value(before)?)
+                push_span(mut out, decode_value(now)?)
+            }
+            l = after(left, l)
+            r = after(right, r)
+        }
+    }
+}

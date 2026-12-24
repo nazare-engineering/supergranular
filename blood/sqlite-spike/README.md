@@ -1,23 +1,40 @@
 # Blood SQLite spike
 
 Tests whether one Blood storage package can run both as a native program and inside a Durable
-Object. It covers blocks, roots, atomic publishing and trees, including large values, scans and
-diffs. It doesn't cover revisions, snapshots or garbage collection.
+Object. It has the whole `@kbs/storage` engine: blocks, trees, revisions, commits, history, diffs,
+snapshots and garbage collection. Files and revision ids are the same as TypeScript's, so both can use
+one file. `packages/storage` still uses its TypeScript engine.
 
 | Path | What it is |
 |---|---|
 | `store/` | The shared KBS code. It reaches SQLite only through its `Sql` service |
 | `store/tree.blood` | The tree code, ported from `packages/storage/src/prolly.ts` |
+| `store/engine.blood` | Revisions, commits, history and garbage collection, ported from `engine.ts` |
 | `native/` | A command-line program that runs `store` on a file with `bsqlite`, Blood's own SQLite |
 | `wasm/` | `store` as Wasm. It imports four SQL functions from its host |
 | `host.mjs` | Connects the Wasm module to Node's or a Durable Object's SQLite |
+| `storage.mjs` | The `Storage` interface of `@kbs/storage`, on top of `host.mjs` |
+| `node.mjs` | `openStorage` and `createMemoryStorage` for Node |
 | `worker/` | The Durable Object and its tests |
 | `scenarios.mjs` | The checks that every host must pass |
 | `tree-scenarios.mjs` | More of them, comparing trees with the TypeScript ones |
+| `engine-scenarios.mjs` | Compares revisions, history and garbage collection with TypeScript |
+| `storage-scenarios.mjs` | Compares the `Storage` interface with TypeScript |
+| `use-blood.mjs` | Runs `@kbs/storage`'s own tests on this engine |
 | `benchmark.mjs` | Times the same tree operations on every host |
 
 The Wasm build doesn't use `bsqlite`: in Wasm, that package has no durable storage. Each host starts
 and rolls back its own transactions, because Durable Objects don't allow `BEGIN`.
+
+## Differences from the TypeScript engine
+
+- SQLite must be synchronous. There is no async `Persistence` interface to implement.
+- A commit builds its tree inside the write transaction, and garbage collection also marks inside it.
+  TypeScript does both before taking the write lock, so other processes wait longer here.
+- `diff` holds all changes in memory. Scans are read in parts of about 64 KiB.
+- In Node, a snapshot of a file has its own read transaction, as in TypeScript. A Durable Object and an
+  in-memory database have only one connection, so garbage collection keeps the trees that open snapshots
+  read. The native program has no snapshots that last between commands.
 
 ## Build and test
 
@@ -42,6 +59,16 @@ pnpm install && pnpm build
 node --test blood/sqlite-spike/node.test.mjs
 cd blood/sqlite-spike/worker && pnpm install && pnpm test
 ```
+
+To run the storage package's own tests on this engine:
+
+```sh
+cd packages/storage && pnpm exec tsc --project tsconfig.test.json && cd dist-test
+node --import ../../../blood/sqlite-spike/use-blood.mjs --test \
+  memory.test.js sqlite.test.js retention.test.js payload.test.js
+```
+
+In those files, parts that import TypeScript internals, such as `./engine.js`, still test TypeScript.
 
 `node blood/sqlite-spike/benchmark.mjs` compares speeds. CI adds its own table, which includes the
 native program, to each run's summary.

@@ -303,6 +303,27 @@ describe("Storage interface on the Wasm engine", () => {
     for (const store of stores) await store.close();
   });
 
+  test("reports a changed tree block as corruption", async (t) => {
+    const path = join(temporaryDirectory(t), "kbs.db");
+    const storage = await openStorage({ path });
+    await storage.commit({
+      expected: await storage.head(),
+      mutations: [{ tag: "put", key: value, value }],
+    });
+    const { root } = await storage.revision(await storage.head());
+    const db = new DatabaseSync(path);
+    // Still a valid leaf, but with another value.
+    db.prepare(
+      "UPDATE blocks SET data = CAST(substr(data, 1, length(data) - 1) || x'02' AS BLOB) WHERE hash = ?",
+    ).run(root);
+    db.close();
+    const snapshot = await storage.snapshot();
+    const corrupt = (error) => error.storageError?.tag === "corruption";
+    await assert.rejects(snapshot.get(value), corrupt);
+    await assert.rejects(storage.collectGarbage(), corrupt);
+    await storage.close();
+  });
+
   test("reads a tree shared by many revisions once when collecting", async () => {
     const database = openDatabase(":memory:");
     let watched;

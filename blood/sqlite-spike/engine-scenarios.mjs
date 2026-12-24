@@ -164,6 +164,29 @@ export const engineScenarios = {
     await reference.close();
   },
 
+  "engine: collects thousands of blocks": async ({ open }) => {
+    const store = await open();
+    let head = await store.openHead(1n);
+    const wide = (i) => Uint8Array.of(i >>> 16, i >>> 8, i);
+    for (const seed of [1, 2]) {
+      const edits = Array.from({ length: 60_000 }, (_, i) => ({
+        key: wide(i),
+        value: Uint8Array.of(seed),
+      }));
+      head = await store.commit(head, edits, undefined, BigInt(seed));
+      if (typeof head === "string") throw new Error(head);
+    }
+    const all = await store.collectGarbage();
+    same(all.deletedBlocks, 0, "blocks deleted when keeping everything");
+    const last = await store.collectGarbage({ keepLatest: 1 });
+    if (last.deletedBlocks < 1000) throw new Error("too few blocks to test");
+    same(last.scannedBlocks, all.retainedBlocks, "blocks before");
+    const after = await store.collectGarbage();
+    same(after.scannedBlocks, last.retainedBlocks, "blocks after");
+    const [{ root }] = await store.history(head, 1);
+    same(hex(await store.get(root, wide(59_999))), "02", "last value");
+  },
+
   "engine: keeps pinned trees but not their revisions": async ({ open }) => {
     const store = await open();
     const large = new Uint8Array(70_000).fill(3);

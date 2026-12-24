@@ -54,6 +54,12 @@ jobs:
       - run: pnpm build
       - name: Test natively on bsqlite, and as Wasm on Node's SQLite
         run: node --test blood/sqlite-spike/node.test.mjs
+      - name: Run the storage package's own tests on the Blood engine
+        run: |
+          pnpm --filter @kbs/storage exec tsc --project tsconfig.test.json
+          cd packages/storage/dist-test
+          node --import ../../../blood/sqlite-spike/use-blood.mjs --test \
+            memory.test.js sqlite.test.js retention.test.js payload.test.js
       - name: Test as Wasm in a Durable Object
         working-directory: blood/sqlite-spike/worker
         run: pnpm install --frozen-lockfile && pnpm test

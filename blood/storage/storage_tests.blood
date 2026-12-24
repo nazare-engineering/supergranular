@@ -1,8 +1,10 @@
 namespace supergranular.storage
 
+priv fn bytes(text: [u8]) -> Vec<u8> { text.to_vec() }
+
 priv fn text(value: Option<Vec<u8>>) -> str {
     match value {
-        .Some(bytes) => bytes.to_str() ?? "not text",
+        .Some(found) => found.to_str() ?? "not text",
         .None => "none",
     }
 }
@@ -35,10 +37,10 @@ test "commits, reads, and scans" {
         assert snapshot.revision() == id
         assert text(snapshot.get("a")?) == "1"
         assert text(snapshot.get("d")?) == "none"
-        assert listed(snapshot.scan(ScanOptions {})?) == "a=1 b=2 c=3"
-        assert listed(snapshot.scan(ScanOptions { reverse: true, limit: 2 })?) == "c=3 b=2"
-        assert listed(snapshot.scan(ScanOptions { lower: "b".to_vec(), upper: "c".to_vec() })?) == "b=2"
-        assert snapshot.scan(ScanOptions { limit: 0 })?.is_empty()
+        assert listed(snapshot.scan([], [], false, NO_LIMIT)?) == "a=1 b=2 c=3"
+        assert listed(snapshot.scan([], [], true, 2)?) == "c=3 b=2"
+        assert listed(snapshot.scan("b", "c", false, NO_LIMIT)?) == "b=2"
+        assert snapshot.scan([], [], false, 0)?.is_empty()
     }
 }
 
@@ -64,7 +66,7 @@ test "lists history and changes" {
         std.sys.Clock.TestControl.advance(std.time.millis(7))
         let third = store.commit(second, [
             Mutation.delete("a"), Mutation.put("b", "2"), Mutation.put("c", "3"),
-        ], .Some("note".to_vec()))?
+        ], .Some(bytes("note")))?
 
         let revisions = store.history(third, NO_LIMIT)?
         assert revisions.len() == 3
@@ -76,9 +78,9 @@ test "lists history and changes" {
 
         let changes = store.diff(second, third, [], [])?
         assert changes.len() == 3
-        assert changes[0] is .Deleted { key, before } && key == "a".to_vec() && before == "1".to_vec()
-        assert changes[1] is .Modified { key, before, after } && key == "b".to_vec() && before == "1".to_vec() && after == "2".to_vec()
-        assert changes[2] is .Added { key, after } && key == "c".to_vec() && after == "3".to_vec()
+        assert changes[0] is .Deleted { key, before } && key == bytes("a") && before == bytes("1")
+        assert changes[1] is .Modified { key, before, after } && key == bytes("b") && before == bytes("1") && after == bytes("2")
+        assert changes[2] is .Added { key, after } && key == bytes("c") && after == bytes("3")
         assert store.diff(second, third, "b", "c")?.len() == 1
     }
 }
@@ -98,7 +100,7 @@ test "garbage collection keeps what open snapshots read" {
         let value = try two.get("a")
         Snapshot.close(move two)
         assert kept is .Ok(_)
-        assert value is .Ok(.Some(bytes)) && bytes.len() == 100_000
+        assert value is .Ok(.Some(found)) && found.len() == 100_000
 
         assert (try store.revision(old)) is .Err(.RevisionNotFound)
         let done = store.collect_garbage(1, [])?

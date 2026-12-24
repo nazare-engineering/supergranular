@@ -80,12 +80,12 @@ pub fn main() -> u8 {
 | `store.head()` | Returns the newest revision's id |
 | `store.commit(expected, mutations, metadata)` | Makes a new revision. Fails with `Conflict` if the newest one isn't `expected` |
 | `store.snapshot(id)` | Opens one revision for reading |
-| `snapshot.get(key)`, `snapshot.scan(options)` | Reads one value, or a range of entries in key order |
+| `snapshot.get(key)`, `snapshot.scan(lower, upper, reverse, limit)` | Reads one value, or a range of entries in key order |
 | `store.revision(id)`, `store.history(from, limit)` | Describes one revision, or a list of them, newest first |
 | `store.diff(from, to, lower, upper)` | Lists what changed between two revisions |
 | `store.collect_garbage(keep_latest, retain)` | Deletes old revisions and the data only they use |
 
-Ranges are `lower <= key < upper`, and an empty `upper` means no limit. `scan` and `diff` hold their whole
+Ranges are `lower <= key < upper`, and an empty `upper` means no limit. For all entries, pass `supergranular.storage.NO_LIMIT` as `limit`. `scan` and `diff` hold their whole
 result in memory.
 
 Blood makes you close every store and snapshot. A snapshot still works after its store closes. Garbage

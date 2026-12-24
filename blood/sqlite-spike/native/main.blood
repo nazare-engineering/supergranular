@@ -65,20 +65,20 @@ priv fn close_file(move file: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>)
 priv fn file_exec(file: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>, sql: str) needs { std.sys.Fs } fails { bsqlite.Error } {
     std.sync.Shared.with_mutex<bsqlite.Database, ()>(file, |mut db: bsqlite.Database| {
         let _ = db.exec(sql)?
-    })?
+    })
 }
 
 priv fn file_run(file: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>, sql: str, a: [u8], b: [u8]) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
     let changed: i64 = std.sync.Shared.with_mutex<bsqlite.Database, i64>(file, |mut db: bsqlite.Database| -> i64 {
         db.exec_params(sql, [bsqlite.OwnedVal.blob(a), bsqlite.OwnedVal.blob(b)])?
-    })?
+    })
     changed.to_u64()
 }
 
 priv fn file_get(file: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>, sql: str, a: [u8]) -> Option<Vec<u8>> needs { std.sys.Fs } fails { bsqlite.Error } {
     let rows: bsqlite.RowSet = std.sync.Shared.with_mutex<bsqlite.Database, bsqlite.RowSet>(file, |mut db: bsqlite.Database| -> bsqlite.RowSet {
         db.query_params(sql, [bsqlite.OwnedVal.blob(a)])?
-    })?
+    })
     let .Some(cell) = rows.cell(0, 0) else { return .None }
     let .Some(value) = cell.as_blob() else { fail bsqlite.Error.Mismatch }
     .Some(value.to_vec())

@@ -187,9 +187,6 @@ const hosts = {
     const input = join(directory, "operations");
     writeFileSync(input, frameOperations());
     const program = new URL("kbs-sqlite", dist).pathname;
-    if (process.env.KEEP_OPERATIONS) {
-      writeFileSync(process.env.KEEP_OPERATIONS, frameOperations());
-    }
     const output = execFileSync(program, ["bench", path, "tree", input], {
       encoding: "utf8",
       maxBuffer: 1 << 24,
@@ -248,7 +245,7 @@ const median = (values) => {
   return (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2;
 };
 
-if (process.env.SKIP_NATIVE || process.platform !== "linux") {
+if (process.platform !== "linux") {
   delete hosts["Blood native, bsqlite"];
 }
 const names = Object.keys(hosts);

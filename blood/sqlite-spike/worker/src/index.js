@@ -3,6 +3,7 @@ import module from "../../dist/kbs-sqlite.wasm";
 import { withEngine } from "../../engine-scenarios.mjs";
 import { createStore } from "../../host.mjs";
 import { createStorage } from "../../storage.mjs";
+import { openDatabase } from "./database.js";
 
 /** One KBS store. Blood runs as Wasm inside the object and uses its built-in SQLite. */
 export class KbsStore extends DurableObject {
@@ -11,25 +12,10 @@ export class KbsStore extends DurableObject {
 
   constructor(ctx, env) {
     super(ctx, env);
-    const { sql } = ctx.storage;
-    const transaction = (body) => ctx.storage.transactionSync(body);
-    this.#database = {
-      sql: {
-        exec: (query) => void sql.exec(query),
-        run(query, a, b) {
-          sql.exec(query, a.buffer, b.buffer);
-          return sql.exec("SELECT changes() AS n").one().n;
-        },
-        get(query, a) {
-          const [row] = sql.exec(query, a.buffer).raw();
-          return row && new Uint8Array(row[0]);
-        },
-      },
-      transaction,
-      close() {},
-    };
+    this.#database = openDatabase(ctx.storage);
+    const { sql, transaction } = this.#database;
     this.#store = withEngine(
-      createStore(module, this.#database.sql, transaction),
+      createStore(module, sql, transaction),
       transaction,
     );
     this.#store.createTables();

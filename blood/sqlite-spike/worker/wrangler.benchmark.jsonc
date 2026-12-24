@@ -1,0 +1,9 @@
+{
+  "name": "kbs-storage-benchmark",
+  "main": "src/benchmark.js",
+  "compatibility_date": "2026-12-17",
+  "durable_objects": {
+    "bindings": [{ "name": "BENCHMARK", "class_name": "BenchmarkStore" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BenchmarkStore"] }]
+}

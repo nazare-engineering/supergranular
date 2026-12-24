@@ -82,3 +82,25 @@ In those files, parts that import TypeScript internals, such as `./engine.js`, s
 
 `node blood/sqlite-spike/benchmark.mjs` compares speeds. CI adds its own table, which includes the
 native program, to each run's summary.
+
+## Benchmark on Cloudflare
+
+`worker/src/benchmark.js` is a separate Worker that measures the engine in a real Durable Object. It
+makes its own data, up to about 13 MB, and deletes it at the end. `pnpm test` runs it locally, and
+`pnpm benchmark:check` builds it without deploying. To run it on Cloudflare, from `worker/`:
+
+```sh
+pnpm exec wrangler login
+pnpm exec wrangler deploy --config wrangler.benchmark.jsonc
+openssl rand -hex 32 # Use this as the token.
+pnpm exec wrangler secret put BENCHMARK_TOKEN --config wrangler.benchmark.jsonc
+curl -X POST -H "Authorization: Bearer TOKEN" https://kbs-storage-benchmark.SUBDOMAIN.workers.dev
+pnpm exec wrangler delete --config wrangler.benchmark.jsonc # When finished.
+```
+
+Until the token is set, it refuses every request. A run reads about 24,000 rows and writes about 4,000.
+Cloudflare's free plan allows 5 million and 100,000 a day.
+
+A Worker's clock stands still while its code runs, so the Worker times its calls to the object. Each
+time includes the trip to the object and, for writes, the wait until Cloudflare has saved them.
+Compare the times with the empty call.

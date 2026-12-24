@@ -4,10 +4,12 @@
   "type": "module",
   "packageManager": "pnpm@12.18.0",
   "scripts": {
-    "test": "vitest run"
+    "test": "vitest run",
+    "benchmark:check": "wrangler deploy --config wrangler.benchmark.jsonc --dry-run"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.13.2",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "wrangler": "4.177.0"
   }
 }

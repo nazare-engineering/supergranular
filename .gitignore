@@ -6,3 +6,4 @@ dist-test/
 .env.*
 !.env.example
 .blood/
+.wrangler/

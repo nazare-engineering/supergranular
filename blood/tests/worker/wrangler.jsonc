@@ -1,5 +1,5 @@
 {
-  "name": "supergranular-sqlite-spike",
+  "name": "supergranular-tests",
   "main": "src/index.js",
   "compatibility_date": "2026-12-17",
   // Only the tests need Node's APIs, to run the TypeScript tree code.

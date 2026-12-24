@@ -1,6 +1,6 @@
 // Times the same tree operations in TypeScript, Wasm and the native program.
 //
-//     node blood/sqlite-spike/benchmark.mjs
+//     node blood/tests/benchmark.mjs
 //
 // Every run uses a new SQLite file with the same settings: WAL and synchronous = FULL. The hosts
 // take turns, and each figure is the median over all runs. "No SQLite" keeps blocks in a Map, so it

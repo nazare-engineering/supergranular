@@ -70,5 +70,5 @@ export class SupergranularStore extends DurableObject {
 }
 
 export default {
-  fetch: () => new Response("Supergranular SQLite spike"),
+  fetch: () => new Response("Supergranular tests"),
 };

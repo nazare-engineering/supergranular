@@ -1,4 +1,4 @@
 Workspace {
-    members: ["storage", "sqlite-spike/native", "sqlite-spike/wasm"]
+    members: ["storage", "tests/native", "tests/wasm"]
     toolchain: "0.0.22"
 }

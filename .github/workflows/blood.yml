@@ -1,8 +1,9 @@
-name: Blood Wasm spike
+name: Blood
 on:
   push:
     paths:
-      - .github/workflows/blood-wasm.yml
+      - .github/workflows/blood.yml
+      - benchmarks/storage/plain-sqlite.mjs
       - blood/**
       - conformance/storage/**
       - packages/storage/**
@@ -38,13 +39,13 @@ jobs:
         with:
           node-version: '24.13.0'
       - run: scripts/blood/setup-linux.sh
-      - run: scripts/blood/build-sqlite-spike.sh
+      - run: scripts/blood/build.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: supergranular-sqlite-spike
+          name: blood-tests
           path: |
-            blood/sqlite-spike/dist
+            blood/tests/dist
             blood/package.lock
       - uses: actions/upload-artifact@v4
         with:
@@ -54,15 +55,17 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - name: Test natively on bsqlite, and as Wasm on Node's SQLite
-        run: node --test blood/sqlite-spike/node.test.mjs
+        run: node --test blood/tests/node.test.mjs
       - name: Test the storage package
         run: pnpm --filter @supergranular/storage test
       - name: Test as Wasm in a Durable Object
-        working-directory: blood/sqlite-spike/worker
+        working-directory: blood/tests/worker
         run: pnpm install --frozen-lockfile && pnpm test
       - name: Compare speeds
         shell: bash # Fails if the benchmark does, not only if `tee` does.
-        run: node blood/sqlite-spike/benchmark.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          node blood/tests/benchmark.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+          node benchmarks/storage/plain-sqlite.mjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Check that the committed Wasm module is up to date
         run: |
           git diff --exit-code --stat -- packages/storage/wasm ||

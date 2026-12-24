@@ -58,7 +58,7 @@ pnpm test
 ```
 
 You only need Blood to change the engine, and CI can build it for you: see
-[Build and test](blood/sqlite-spike/README.md#build-and-test).
+[Build and test](blood/tests/README.md#build-and-test).
 
 ## License
 

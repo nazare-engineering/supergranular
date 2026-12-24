@@ -9,10 +9,10 @@ blood="$HOME/.local/bin/blood"
 
 cd "$(dirname "$0")/../../blood"
 if [ -f package.lock ]; then "$blood" pkg fetch; else "$blood" pkg lock; fi
-mkdir -p sqlite-spike/dist
+mkdir -p tests/dist
 # Run both even if one fails, so that one run reports every error.
 failed=0
-"$blood" build supergranular_sqlite_native.main -o sqlite-spike/dist/supergranular-sqlite || failed=1
+"$blood" build supergranular_sqlite_native.main -o tests/dist/supergranular-sqlite || failed=1
 "$blood" build supergranular_sqlite_wasm --emit cdylib --target wasm32-unknown-unknown -o ../packages/storage/wasm/storage.wasm || failed=1
-ls -l sqlite-spike/dist ../packages/storage/wasm
+ls -l tests/dist ../packages/storage/wasm
 exit "$failed"

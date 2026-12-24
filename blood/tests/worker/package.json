@@ -1,5 +1,5 @@
 {
-  "name": "supergranular-sqlite-spike-worker",
+  "name": "supergranular-tests-worker",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.18.0",

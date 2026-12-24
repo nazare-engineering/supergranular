@@ -1,4 +1,4 @@
-# Blood SQLite spike
+# Blood engine tests
 
 Builds and tests [`blood/storage`](../storage/README.md), the storage engine, as a native program and as
 Wasm inside Node and a Durable Object. Files and revision ids are the same as TypeScript's.
@@ -48,7 +48,7 @@ Blood needs Linux, so CI builds both files. On Linux:
 ```sh
 scripts/blood/setup-linux.sh
 scripts/blood/test-storage.sh
-scripts/blood/build-sqlite-spike.sh
+scripts/blood/build.sh
 ```
 
 The Wasm module is committed as `packages/storage/wasm/storage.wasm`. CI fails if it doesn't match the Blood
@@ -63,14 +63,14 @@ To test, from the repository root (a Mac skips the native tests):
 
 ```sh
 pnpm install && pnpm build
-node --test blood/sqlite-spike/node.test.mjs
-cd blood/sqlite-spike/worker && pnpm install && pnpm test
+node --test blood/tests/node.test.mjs
+cd blood/tests/worker && pnpm install && pnpm test
 ```
 
 `pnpm --filter @supergranular/storage test` runs the package's own tests on this engine, and those that use
 only the public interface on the TypeScript engine too.
 
-`node blood/sqlite-spike/benchmark.mjs` compares speeds. CI adds its own table, which includes the
+`node blood/tests/benchmark.mjs` compares speeds. CI adds its own table, which includes the
 native program, to each run's summary.
 
 ## Benchmark on Cloudflare

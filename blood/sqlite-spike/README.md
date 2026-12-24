@@ -104,3 +104,28 @@ Cloudflare's free plan allows 5 million and 100,000 a day.
 A Worker's clock stands still while its code runs, so the Worker times its calls to the object. Each
 time includes the trip to the object and, for writes, the wait until Cloudflare has saved them.
 Compare the times with the empty call.
+
+### Results
+
+Three runs on 2026-12-24, from one location. An empty call to the object took 62–76 ms. The table shows
+each operation's median time minus the empty call's in the same run, and the rows one call used.
+
+| Operation | Extra ms | Rows read | Rows written |
+|---|---:|---:|---:|
+| Get 1 value | 1–10 | 6 | 0 |
+| Get 100 values | 22–40 | 402 | 0 |
+| Scan 100 entries | 1–10 | 9 | 0 |
+| Scan 10,530 entries | 69–116 | 746 | 0 |
+| Diff a commit of 100 keys | 32–55 | 416 | 0 |
+| Replace 1 value | 17–24 | 8 | 6 |
+| Append 1 key | 18–26 | 41 | 6 |
+| Change 100 keys | 71–94 | 148.5 | 145 |
+| Load 10,000 entries | 206–225 | 7 | 268 |
+| Collect garbage | 541–582 | 5,758 | 1,726 |
+| Restart with data | 185–243 | 3 | 0 |
+
+- The trip to the object takes longer than most operations. Code that runs inside the same object skips it.
+- The row counts were the same as in a local run, so row costs can be checked without deploying:
+  `pnpm test --project benchmark --reporter=default` prints the table.
+- Garbage collection writes the most rows, because Cloudflare counts each deleted row as written.
+- Not measured: CPU time, memory, several clients at once, or databases over 13 MB.

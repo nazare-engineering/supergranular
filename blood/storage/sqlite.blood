@@ -93,7 +93,7 @@ priv fn sqlite_get(connection: std.sync.Shared<std.sync.Mutex<Connection>>, sql:
 }
 
 /// Commits the open transaction if `result` is a success, and rolls it back otherwise.
-pub fn finish<T>(move result: Result<T, Error>) -> T needs { Sql } fails { Error } {
+pub fn end_transaction<T>(move result: Result<T, Error>) -> T needs { Sql } fails { Error } {
     match move result {
         .Ok(value) => {
             match (try Sql.exec("COMMIT")) {

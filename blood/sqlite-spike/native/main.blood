@@ -20,13 +20,13 @@ namespace supergranular_sqlite_native
 /// Runs `supergranular.storage.publish` in one transaction, as a Durable Object host does with `transactionSync`.
 priv fn publish(name: [u8], expected: [u8], next: [u8], blocks: [u8]) needs { supergranular.storage.Sql } fails { supergranular.storage.Error } {
     supergranular.storage.Sql.exec("BEGIN IMMEDIATE")?
-    supergranular.storage.finish(try supergranular.storage.publish(name, expected, next, blocks))?
+    supergranular.storage.end_transaction(try supergranular.storage.publish(name, expected, next, blocks))?
 }
 
 /// Runs `supergranular.storage.apply` in one transaction.
 priv fn apply(name: [u8], expected: [u8], edits: [u8]) -> [u8; 32] needs { supergranular.storage.Sql } fails { supergranular.storage.Error } {
     supergranular.storage.Sql.exec("BEGIN IMMEDIATE")?
-    supergranular.storage.finish(try supergranular.storage.apply(name, expected, edits))?
+    supergranular.storage.end_transaction(try supergranular.storage.apply(name, expected, edits))?
 }
 
 /// Times operations in one process. Returns each one's nanoseconds, then the final root.
@@ -137,7 +137,7 @@ priv fn command(args: Vec<str>) -> str needs { supergranular.storage.Sql, std.sy
     if args[0] == "open" && args.len() == 3 {
         let timestamp = number(args[2])?
         supergranular.storage.Sql.exec("BEGIN IMMEDIATE")?
-        let id = supergranular.storage.finish(try supergranular.storage.open(timestamp))?
+        let id = supergranular.storage.end_transaction(try supergranular.storage.open(timestamp))?
         return std.enc.hex_str(id)
     }
     if args[0] == "commit" && args.len() == 6 {
@@ -147,7 +147,7 @@ priv fn command(args: Vec<str>) -> str needs { supergranular.storage.Sql, std.sy
         if args[4] != "-" { metadata = .Some(read_file(args[4])?) }
         let timestamp = number(args[5])?
         supergranular.storage.Sql.exec("BEGIN IMMEDIATE")?
-        let id = supergranular.storage.finish(try supergranular.storage.commit(expected, edits, metadata, timestamp))?
+        let id = supergranular.storage.end_transaction(try supergranular.storage.commit(expected, edits, metadata, timestamp))?
         return std.enc.hex_str(id)
     }
     if args[0] == "history" && args.len() == 5 {
@@ -159,7 +159,7 @@ priv fn command(args: Vec<str>) -> str needs { supergranular.storage.Sql, std.sy
         let retain = optional(args[3])?
         let pinned = optional(args[4])?
         supergranular.storage.Sql.exec("BEGIN IMMEDIATE")?
-        let done = supergranular.storage.finish(try supergranular.storage.collect_garbage(keep, retain, pinned))?
+        let done = supergranular.storage.end_transaction(try supergranular.storage.collect_garbage(keep, retain, pinned))?
         return "${done.deleted_blocks} ${done.retained_blocks} ${done.retained_revisions} ${done.scanned_blocks}"
     }
     if args[0] == "bench" && args.len() == 4 {

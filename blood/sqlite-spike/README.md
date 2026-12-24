@@ -47,6 +47,7 @@ Blood needs Linux, so CI builds both files. On Linux:
 
 ```sh
 scripts/blood/setup-linux.sh
+scripts/blood/test-storage.sh
 scripts/blood/build-sqlite-spike.sh
 ```
 

@@ -32,6 +32,21 @@ jobs:
           name: supergranular-core-wasm
           path: blood/storage-core/dist/supergranular-core.wasm
           if-no-files-found: error
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/blood/setup-linux.sh
+      - run: scripts/blood/test-storage.sh
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/blood/setup-linux.sh
+      - name: Install the Blood package from GitHub and use it
+        run: scripts/blood/test-install.sh "$GITHUB_SHA"
   sqlite:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -55,9 +70,6 @@ jobs:
           name: storage-wasm
           path: packages/storage/wasm/storage.wasm
           if-no-files-found: error
-      - name: Install the Blood package from GitHub and use it
-        if: ${{ !cancelled() }}
-        run: scripts/blood/test-install.sh "$GITHUB_SHA"
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - name: Test natively on bsqlite, and as Wasm on Node's SQLite

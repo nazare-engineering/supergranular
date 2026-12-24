@@ -11,7 +11,7 @@ trap 'rm -rf "$project"' EXIT
 cd "$project"
 
 printf 'Package {\n    name: "app"\n    entry: "app.main"\n}\n' > package.blood
-"$blood" pkg add "github:nazare-engineering/supergranular@$1" --path blood/storage --dry-run || true
+"$blood" pkg add "github:nazare-engineering/supergranular@$1" --name supergranular.storage --path blood/storage --dry-run || true
 
 # The README's lines, for this commit.
 {

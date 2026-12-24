@@ -2,6 +2,8 @@
   "name": "kbs-sqlite-spike",
   "main": "src/index.js",
   "compatibility_date": "2026-12-17",
+  // Only the tests need Node's APIs, to run the TypeScript tree code.
+  "compatibility_flags": ["nodejs_compat"],
   "durable_objects": {
     "bindings": [{ "name": "KBS", "class_name": "KbsStore" }]
   },

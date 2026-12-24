@@ -160,11 +160,7 @@ export function createStore(module, sql, transaction) {
       ),
     diff: (from, to, { lower, upper } = {}) =>
       parseChanges(
-        read(
-          "kbs_diff",
-          [from, to, lower ?? NONE, upper ?? NONE],
-          64 * 1024,
-        ),
+        read("kbs_diff", [from, to, lower ?? NONE, upper ?? NONE], 64 * 1024),
       ),
   };
 }

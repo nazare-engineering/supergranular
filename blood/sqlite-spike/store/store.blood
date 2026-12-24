@@ -42,7 +42,7 @@ pub service Sql {
 
 priv const SELECT_ROOT: str = "SELECT hash FROM roots WHERE name = CAST(? AS TEXT)"
 priv const SET_ROOT: str = "INSERT INTO roots(name, hash) VALUES (CAST(? AS TEXT), ?) ON CONFLICT(name) DO UPDATE SET hash = excluded.hash"
-priv const SELECT_BLOCK: str = "SELECT data FROM blocks WHERE hash = ?"
+const SELECT_BLOCK: str = "SELECT data FROM blocks WHERE hash = ?"
 priv const INSERT_BLOCK: str = "INSERT INTO blocks(hash, data) VALUES (?, ?) ON CONFLICT(hash) DO NOTHING"
 
 pub fn create_tables() needs { Sql } fails { Failure } {
@@ -92,7 +92,7 @@ pub fn publish(name: [u8], expected: [u8], next: [u8], blocks: [u8]) needs { Sql
 }
 
 /// Fails unless the root is still `expected`, where empty means that it doesn't exist.
-priv fn expect_root(name: [u8], expected: [u8]) needs { Sql } fails { Failure } {
+fn expect_root(name: [u8], expected: [u8]) needs { Sql } fails { Failure } {
     let unmoved = match read_root(name)? {
         .Some(current) => std.bytes.eq(current, expected),
         .None => expected.len() == 0,
@@ -100,14 +100,14 @@ priv fn expect_root(name: [u8], expected: [u8]) needs { Sql } fails { Failure } 
     if !unmoved { fail .Conflict }
 }
 
-priv fn insert_block(hash: [u8], data: [u8]) needs { Sql } fails { Failure } {
+fn insert_block(hash: [u8], data: [u8]) needs { Sql } fails { Failure } {
     if Sql.run(INSERT_BLOCK, hash, data)? == 0 {
         let .Some(saved) = Sql.get(SELECT_BLOCK, hash)? else { fail .Corrupt }
         if !std.bytes.eq(saved, data) { fail .Corrupt }
     }
 }
 
-priv fn set_root(name: [u8], next: [u8]) needs { Sql } fails { Failure } {
+fn set_root(name: [u8], next: [u8]) needs { Sql } fails { Failure } {
     if Sql.get(SELECT_BLOCK, next)? is .None { fail .MissingBlock }
     let _ = Sql.run(SET_ROOT, name, next)?
 }

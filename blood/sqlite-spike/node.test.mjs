@@ -13,7 +13,13 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, test } from "node:test";
 import { SqlitePersistence } from "../../packages/storage/dist/persistence-sqlite.js";
-import { createStore, frameBlocks, frameEdits, parseChanges, parseEntries } from "./host.mjs";
+import {
+  createStore,
+  frameBlocks,
+  frameEdits,
+  parseChanges,
+  parseEntries,
+} from "./host.mjs";
 import { blockHash, patternBlock, scenarios } from "./scenarios.mjs";
 import { treeScenarios } from "./tree-scenarios.mjs";
 
@@ -69,7 +75,15 @@ function nativeStore(directory) {
     scan(root, { lower, upper, reverse = false, limit = 2 ** 32 - 1 } = {}) {
       const direction = reverse ? "reverse" : "forward";
       return parseEntries(
-        read("scan", db, hex(root), orEmpty(lower), orEmpty(upper), direction, String(limit)),
+        read(
+          "scan",
+          db,
+          hex(root),
+          orEmpty(lower),
+          orEmpty(upper),
+          direction,
+          String(limit),
+        ),
       );
     },
     diff: (from, to, { lower, upper } = {}) =>
@@ -124,7 +138,10 @@ function wasmStore(module, path) {
 }
 
 describe("native program on bsqlite", { skip: !runs(program) }, () => {
-  for (const [name, scenario] of Object.entries({ ...scenarios, ...treeScenarios })) {
+  for (const [name, scenario] of Object.entries({
+    ...scenarios,
+    ...treeScenarios,
+  })) {
     test(name, async (t) => {
       const directory = temporaryDirectory(t);
       const open = () => nativeStore(directory);
@@ -191,7 +208,10 @@ describe("Wasm on Node's SQLite", () => {
     );
   });
 
-  for (const [name, scenario] of Object.entries({ ...scenarios, ...treeScenarios })) {
+  for (const [name, scenario] of Object.entries({
+    ...scenarios,
+    ...treeScenarios,
+  })) {
     test(name, async (t) => {
       const path = join(temporaryDirectory(t), "kbs.db");
       let current;

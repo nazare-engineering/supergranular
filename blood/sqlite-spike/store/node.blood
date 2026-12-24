@@ -4,33 +4,33 @@
 /// internal node maps each child's largest key to the child's hash.
 namespace kbs_store
 
-priv const LEAF: u8 = 1
-priv const INTERNAL: u8 = 2
-priv const PAYLOAD: u8 = 4
-priv const MAGIC: [u8; 4] = b"KBS\x02"
+const LEAF: u8 = 1
+const INTERNAL: u8 = 2
+const PAYLOAD: u8 = 4
+const MAGIC: [u8; 4] = b"KBS\x02"
 /// Magic and block type.
-priv const HEADER_LENGTH: u64 = 5
+const HEADER_LENGTH: u64 = 5
 /// Values of this size or more get a block of their own.
-priv const PAYLOAD_THRESHOLD: u64 = 65536
+const PAYLOAD_THRESHOLD: u64 = 65536
 
 /// Where an item's key and value are in its block.
 @derive(Copy)
-priv struct Item { key_start: u64, key_end: u64, value_start: u64, value_end: u64 }
+struct Item { key_start: u64, key_end: u64, value_start: u64, value_end: u64 }
 
 /// A decoded tree block. Keys and values stay in `data`.
-priv struct Node { leaf: bool, data: Vec<u8>, items: Vec<Item> }
+struct Node { leaf: bool, data: Vec<u8>, items: Vec<Item> }
 
-priv fn Node.len(n: Node) -> u64 { n.items.len() }
+fn Node.len(n: Node) -> u64 { n.items.len() }
 
-priv fn Node.key(n: Node, i: u64) -> [u8] { n.data[n.items[i].key_start..n.items[i].key_end] }
+fn Node.key(n: Node, i: u64) -> [u8] { n.data[n.items[i].key_start..n.items[i].key_end] }
 
 /// An encoded value in a leaf, or a child's hash in an internal node.
-priv fn Node.value(n: Node, i: u64) -> [u8] { n.data[n.items[i].value_start..n.items[i].value_end] }
+fn Node.value(n: Node, i: u64) -> [u8] { n.data[n.items[i].value_start..n.items[i].value_end] }
 
-priv fn Node.child(n: Node, i: u64) -> [u8; 32] { to_hash(n.value(i)) }
+fn Node.child(n: Node, i: u64) -> [u8; 32] { to_hash(n.value(i)) }
 
 /// The first item whose key is `key` or greater, or `len()`.
-priv fn Node.lower_bound(n: Node, key: [u8]) -> u64 {
+fn Node.lower_bound(n: Node, key: [u8]) -> u64 {
     let low: u64 = 0
     let high = n.len()
     while low < high {
@@ -40,39 +40,51 @@ priv fn Node.lower_bound(n: Node, key: [u8]) -> u64 {
     low
 }
 
-priv fn less(a: [u8], b: [u8]) -> bool { std.bytes.cmp(a, b) is .Less }
+fn less(a: [u8], b: [u8]) -> bool { std.bytes.cmp(a, b) is .Less }
 
-priv fn to_hash(bytes: [u8]) -> [u8; 32] {
+fn to_hash(bytes: [u8]) -> [u8; 32] {
     let out: [u8; 32] = [0u8; 32]
     let _ = std.slice.copy_from(mut out, bytes)
     out
 }
 
+/// Hashes of blocks that are already stored. Arrays can't be set members, so these are tuples.
+type HashSet = Set<(u64, u64, u64, u64)>
+
+fn hash_id(hash: [u8; 32]) -> (u64, u64, u64, u64) {
+    (
+        std.bytes.load_u64_le(hash, 0),
+        std.bytes.load_u64_le(hash, 8),
+        std.bytes.load_u64_le(hash, 16),
+        std.bytes.load_u64_le(hash, 24),
+    )
+}
+
 /// Reads a block that a tree refers to. Like the TypeScript engine, this trusts the database and
 /// doesn't hash the block again.
-priv fn load(hash: [u8]) -> Vec<u8> needs { Sql } fails { Failure } {
+fn load(hash: [u8]) -> Vec<u8> needs { Sql } fails { Failure } {
     if hash.len() != HASH_LENGTH { fail .BadInput }
     let .Some(data) = Sql.get(SELECT_BLOCK, hash)? else { fail .MissingBlock }
     data
 }
 
-priv fn load_node(hash: [u8]) -> Node needs { Sql } fails { Failure } {
+fn load_node(hash: [u8]) -> Node needs { Sql } fails { Failure } {
     let data = load(hash)?
     decode_node(move data)?
 }
 
-priv fn has_header(data: [u8], block_type: u8) -> bool {
+fn has_header(data: [u8], block_type: u8) -> bool {
     data.len() >= HEADER_LENGTH && std.bytes.eq(data[0..4], MAGIC) && data[4] == block_type
 }
 
-priv fn decode_node(move data: Vec<u8>) -> Node fails { Failure } {
+fn decode_node(move data: Vec<u8>) -> Node fails { Failure } {
     let leaf = has_header(data, LEAF)
     if !leaf && !has_header(data, INTERNAL) { fail .Corrupt }
     let items = decode_items(data, leaf)?
     Node { leaf, data: move data, items: move items }
 }
 
-priv fn decode_items(data: [u8], leaf: bool) -> Vec<Item> fails { Failure } {
+fn decode_items(data: [u8], leaf: bool) -> Vec<Item> fails { Failure } {
     let r = std.bytes.Reader.new(data)
     let _ = r.skip(HEADER_LENGTH)
     let .Some(count) = r.u32_be() else { fail .Corrupt }
@@ -102,7 +114,7 @@ priv fn decode_items(data: [u8], leaf: bool) -> Vec<Item> fails { Failure } {
 }
 
 /// Turns a leaf's encoded value into the caller's value, reading its payload block if it has one.
-priv fn decode_value(encoded: [u8]) -> Vec<u8> needs { Sql } fails { Failure } {
+fn decode_value(encoded: [u8]) -> Vec<u8> needs { Sql } fails { Failure } {
     if encoded.len() > 0 && encoded.len() <= PAYLOAD_THRESHOLD && encoded[0] == 0 {
         return encoded[1..].to_vec()
     }
@@ -113,10 +125,10 @@ priv fn decode_value(encoded: [u8]) -> Vec<u8> needs { Sql } fails { Failure } {
 }
 
 /// A block and the largest key below it. `data` is empty if the block is known to be stored.
-priv struct Chunk { max_key: Vec<u8>, hash: [u8; 32], data: Vec<u8> }
+struct Chunk { max_key: Vec<u8>, hash: [u8; 32], data: Vec<u8> }
 
 /// Cuts sorted items into blocks at the canonical boundaries, encoding them as they arrive.
-priv struct Chunker {
+struct Chunker {
     leaf: bool,
     chunks: Vec<Chunk>,
     /// The open block, and how many items it has.
@@ -126,11 +138,11 @@ priv struct Chunker {
     last_key_end: u64,
 }
 
-priv fn Chunker.new(leaf: bool) -> Chunker {
+fn Chunker.new(leaf: bool) -> Chunker {
     Chunker { leaf, chunks: [], data: [], count: 0, last_key_start: 0, last_key_end: 0 }
 }
 
-priv fn Chunker.push(mut c: Chunker, key: [u8], value: [u8]) {
+fn Chunker.push(mut c: Chunker, key: [u8], value: [u8]) {
     if c.count == 0 { c.data.push_bytes(empty_node(c.leaf)) }
     c.data.push_u32_be(key.len().to_u32())
     c.last_key_start = c.data.len()
@@ -143,7 +155,7 @@ priv fn Chunker.push(mut c: Chunker, key: [u8], value: [u8]) {
 }
 
 /// Closes the open block, if there is one.
-priv fn Chunker.flush(mut c: Chunker) {
+fn Chunker.flush(mut c: Chunker) {
     if c.count == 0 { return }
     c.data.put_u32_be(HEADER_LENGTH, c.count.to_u32())
     let data = std.mem.take(mut c.data)
@@ -155,7 +167,7 @@ priv fn Chunker.flush(mut c: Chunker) {
 
 /// Returns the only block if the items fit in exactly one. Unless it's the `last` of its level, that
 /// block must also end at a boundary.
-priv fn Chunker.into_single(move c: Chunker, last: bool) -> Option<Chunk> {
+fn Chunker.into_single(move c: Chunker, last: bool) -> Option<Chunk> {
     if c.count > 0 {
         if !last || c.chunks.len() > 0 { return .None }
         c.flush()
@@ -165,7 +177,7 @@ priv fn Chunker.into_single(move c: Chunker, last: bool) -> Option<Chunk> {
 }
 
 /// An encoded node with a count of zero.
-priv fn empty_node(leaf: bool) -> Vec<u8> {
+fn empty_node(leaf: bool) -> Vec<u8> {
     let data: Vec<u8> = Vec.with_capacity_u8(1024)
     data.push_bytes(MAGIC)
     data.push(if leaf { LEAF } else { INTERNAL })
@@ -173,13 +185,13 @@ priv fn empty_node(leaf: bool) -> Vec<u8> {
     data
 }
 
-priv fn is_boundary(leaf: bool, count: u64, key: [u8]) -> bool {
+fn is_boundary(leaf: bool, count: u64, key: [u8]) -> bool {
     if leaf { return count >= 16 && (count >= 64 || (fingerprint(key) & 0x1f) == 0) }
     count >= 8 && (count >= 32 || (fingerprint(key) & 0x0f) == 0)
 }
 
 /// 32-bit FNV-1a.
-priv fn fingerprint(key: [u8]) -> u32 {
+fn fingerprint(key: [u8]) -> u32 {
     let hash: u32 = 0x811c9dc5
     for byte in key { hash = (hash ^ byte.to_u32()).wrapping_mul(0x01000193) }
     hash

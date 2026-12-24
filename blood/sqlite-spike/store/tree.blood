@@ -40,7 +40,7 @@ pub fn apply(name: [u8], expected: [u8], edits: [u8]) -> [u8; 32] needs { Sql } 
         let c = Chunker.new(true)
         merge(Node { leaf: true, data: [], items: [] }, parsed, 0, parsed.list.len(), mut c)
         c.flush()
-        let known: Set<[u8; 32]> = Set.new<[u8; 32]>()
+        let known: HashSet = Set.new<(u64, u64, u64, u64)>()
         finish(move c.chunks, known, mut blocks)
     } else {
         mutate(to_hash(expected), parsed, mut blocks)?
@@ -125,7 +125,7 @@ priv fn mutate(root: [u8; 32], edits: Edits, mut blocks: Vec<Chunk>) -> [u8; 32]
     }
 
     let leaves: Vec<Chunk> = []
-    let known: Set<[u8; 32]> = Set.new<[u8; 32]>()
+    let known: HashSet = Set.new<(u64, u64, u64, u64)>()
     let _ = list_leaves(stored([], root), .None, mut leaves, mut known)?
     let c = Chunker.new(true)
     rechunk(leaves, edits, 0, count, mut c)?
@@ -139,8 +139,8 @@ priv fn stored(max_key: [u8], hash: [u8; 32]) -> Chunk {
 
 /// Lists the leaves below `at` and returns its height. All leaves have the same depth, so once
 /// `height` is known this doesn't read any more leaves.
-priv fn list_leaves(at: Chunk, height: Option<u64>, mut leaves: Vec<Chunk>, mut known: Set<[u8; 32]>) -> u64 needs { Sql } fails { Failure } {
-    let _ = known.insert(at.hash)
+priv fn list_leaves(at: Chunk, height: Option<u64>, mut leaves: Vec<Chunk>, mut known: HashSet) -> u64 needs { Sql } fails { Failure } {
+    let _ = known.insert(hash_id(at.hash))
     if height is .Some(0) {
         leaves.push(stored(at.max_key, at.hash))
         return 0
@@ -199,7 +199,7 @@ priv fn merge(leaf: Node, edits: Edits, from: u64, to: u64, mut c: Chunker) {
 }
 
 /// Builds the internal levels over `level` and returns the root.
-priv fn finish(move level: Vec<Chunk>, known: Set<[u8; 32]>, mut blocks: Vec<Chunk>) -> [u8; 32] {
+priv fn finish(move level: Vec<Chunk>, known: HashSet, mut blocks: Vec<Chunk>) -> [u8; 32] {
     if level.is_empty() {
         let data = empty_node(true)
         level.push(Chunk { max_key: [], hash: block_hash(data), data: move data })
@@ -216,9 +216,9 @@ priv fn finish(move level: Vec<Chunk>, known: Set<[u8; 32]>, mut blocks: Vec<Chu
     root
 }
 
-priv fn keep_new(move chunks: Vec<Chunk>, known: Set<[u8; 32]>, mut blocks: Vec<Chunk>) {
+priv fn keep_new(move chunks: Vec<Chunk>, known: HashSet, mut blocks: Vec<Chunk>) {
     for chunk in move chunks {
-        if chunk.data.len() > 0 && !known.contains(chunk.hash) { blocks.push(move chunk) }
+        if chunk.data.len() > 0 && !known.contains(hash_id(chunk.hash)) { blocks.push(move chunk) }
     }
 }
 
@@ -267,10 +267,10 @@ priv fn rewrite(hash: [u8; 32], node: Node, edits: Edits, from: u64, to: u64, la
 /// the same largest key.
 priv fn rechunk_children(node: Node, edits: Edits, from: u64, to: u64, last: bool, mut blocks: Vec<Chunk>) -> Option<[u8; 32]> needs { Sql } fails { Failure } {
     let leaves: Vec<Chunk> = []
-    let known: Set<[u8; 32]> = Set.new<[u8; 32]>()
+    let known: HashSet = Set.new<(u64, u64, u64, u64)>()
     for i in 0..node.len() {
         leaves.push(stored(node.key(i), node.child(i)))
-        let _ = known.insert(node.child(i))
+        let _ = known.insert(hash_id(node.child(i)))
     }
     let c = Chunker.new(true)
     rechunk(leaves, edits, from, to, mut c)?

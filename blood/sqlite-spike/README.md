@@ -98,7 +98,7 @@ curl -X POST -H "Authorization: Bearer TOKEN" https://supergranular-storage-benc
 pnpm exec wrangler delete --config wrangler.benchmark.jsonc # When finished.
 ```
 
-Until the token is set, it refuses every request. A run reads about 24,000 rows and writes about 4,000.
+Until the token is set, it refuses every request. A run reads about 29,000 rows and writes about 4,000.
 Cloudflare's free plan allows 5 million and 100,000 a day.
 
 A Worker's clock stands still while its code runs, so the Worker times its calls to the object. Each
@@ -121,11 +121,14 @@ each operation's median time minus the empty call's in the same run, and the row
 | Append 1 key | 18–26 | 41 | 6 |
 | Change 100 keys | 71–94 | 148.5 | 145 |
 | Load 10,000 entries | 206–225 | 7 | 268 |
-| Collect garbage | 541–582 | 5,758 | 1,726 |
+| Collect garbage, before batching | 541–582 | 5,758 | 1,726 |
 | Restart with data | 185–243 | 3 | 0 |
 
 - The trip to the object takes longer than most operations. Code that runs inside the same object skips it.
 - The row counts were the same as in a local run, so row costs can be checked without deploying:
   `pnpm test --project benchmark --reporter=default` prints the table.
+- These runs used a build from before garbage was deleted in batches. Garbage collection now reads 10,936
+  rows in a local run and still writes 1,726. Its time on Cloudflare hasn't been measured again. The other
+  row counts are unchanged.
 - Garbage collection writes the most rows, because Cloudflare counts each deleted row as written.
 - Not measured: CPU time, memory, several clients at once, or databases over 13 MB.

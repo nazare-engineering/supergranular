@@ -57,3 +57,5 @@ jobs:
       - name: Test as Wasm in a Durable Object
         working-directory: blood/sqlite-spike/worker
         run: pnpm install --frozen-lockfile && pnpm test
+      - name: Compare speeds
+        run: node blood/sqlite-spike/benchmark.mjs | tee -a "$GITHUB_STEP_SUMMARY"

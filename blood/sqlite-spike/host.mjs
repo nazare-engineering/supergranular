@@ -81,7 +81,8 @@ export function createStore(module, sql, transaction) {
       if (outputLength > 0) args.push(out, outputLength);
       hostError = undefined;
       const status = api[name](...args);
-      if (status < NOT_FOUND || status === 0) {
+      // 0 is an empty result. Only native C calls use it for a trap.
+      if (status < NOT_FOUND) {
         throw new StoreFailure(FAILURES[status] ?? `status ${status}`, {
           cause: hostError,
         });

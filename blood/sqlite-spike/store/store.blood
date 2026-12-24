@@ -20,7 +20,7 @@ pub enum Failure {
     Corrupt,
 }
 
-/// Failures as C and Wasm hosts see them. -1 is `not found`, and 0 is reserved for traps.
+/// Failures as C and Wasm hosts see them. -1 is `not found`.
 pub fn status(failure: Failure) -> i32 {
     match failure {
         .Database => -2,

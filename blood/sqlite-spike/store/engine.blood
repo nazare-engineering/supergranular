@@ -16,8 +16,14 @@ pub const NO_LIMIT: u64 = 0xffffffffffffffff
 priv const FIRST_ROOT: str = "SELECT CAST(name AS BLOB) FROM roots WHERE name >= CAST(? AS TEXT) ORDER BY name LIMIT 1"
 priv const NEXT_ROOT: str = "SELECT CAST(name AS BLOB) FROM roots WHERE name > CAST(? AS TEXT) ORDER BY name LIMIT 1"
 priv const NEXT_BLOCK: str = "SELECT hash FROM blocks WHERE hash > ? ORDER BY hash LIMIT 1"
-/// Takes the hash twice, because `Sql.run` always binds two values.
-priv const DELETE_BLOCK: str = "DELETE FROM blocks WHERE hash = ? AND hash = ?"
+/// Deletes the blocks in a JSON list of hex hashes. The second value must be empty: `Sql.run` always
+/// binds two.
+///
+/// Deleting blocks one by one is slow in `bsqlite` 0.0.22. Its DELETE only seeks integer and text keys,
+/// so with a BLOB key every statement reads the whole table. This reads it once for each batch.
+priv const DELETE_BLOCKS: str = "DELETE FROM blocks WHERE hash IN (SELECT unhex(value) FROM json_each(CAST(? AS TEXT))) AND hash <> ?"
+/// Keeps the list well below the 2 MB that a Durable Object can bind.
+priv const DELETE_BATCH: u64 = 10000
 
 pub struct Revision {
     pub id: [u8; 32],
@@ -140,23 +146,40 @@ pub fn collect_garbage(keep_latest: u64, retain: [u8], pinned: [u8]) -> Collecte
 
     let deleted: u64 = 0
     let scanned: u64 = 0
+    let garbage: Vec<u8> = []
+    let waiting: u64 = 0
     let last: Vec<u8> = []
     loop {
         let .Some(hash) = Sql.get(NEXT_BLOCK, last)? else { break }
         if hash.len() != HASH_LENGTH { fail .Corrupt }
         scanned += 1
         if !marks.blocks.contains(hash_id(to_hash(hash))) {
-            let _ = Sql.run(DELETE_BLOCK, hash, hash)?
-            deleted += 1
+            garbage.push_bytes(if waiting == 0 { "[\"" } else { "\",\"" })
+            garbage.push_bytes(std.enc.hex_str(hash))
+            waiting += 1
+            if waiting == DELETE_BATCH {
+                delete_blocks(mut garbage, waiting)?
+                deleted += waiting
+                waiting = 0
+            }
         }
         last = move hash
     }
+    if waiting > 0 { delete_blocks(mut garbage, waiting)? }
+    deleted += waiting
     Collected {
         deleted_blocks: deleted,
         retained_blocks,
         retained_revisions: marks.revisions.len(),
         scanned_blocks: scanned,
     }
+}
+
+/// Deletes the `count` blocks in `list`, an unfinished JSON list, and empties it.
+priv fn delete_blocks(mut list: Vec<u8>, count: u64) needs { Sql } fails { Failure } {
+    list.push_bytes("\"]")
+    if Sql.run(DELETE_BLOCKS, list, [])? != count { fail .Corrupt }
+    list.clear()
 }
 
 priv fn mark_chain(name: [u8], limit: u64, mut marks: Marks) needs { Sql } fails { Failure } {

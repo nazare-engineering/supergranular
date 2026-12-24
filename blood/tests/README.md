@@ -16,7 +16,7 @@ Wasm inside Node and a Durable Object. Files and revision ids are the same as Ty
 | `../storage/tree.blood` | The tree code, ported from `packages/storage/src/reference/prolly.ts` |
 | `../storage/engine.blood` | Revisions, commits, history and garbage collection, ported from `engine.ts` |
 | `native/` | A command-line program that runs the engine on a file with `bsqlite`, Blood's own SQLite |
-| `wasm/` | The engine as Wasm. It imports four SQL functions from its host |
+| `../wasm/` | The engine as Wasm. It imports four SQL functions from its host |
 | `worker/` | The Durable Object and its tests |
 | `scenarios.mjs` | The checks that every host must pass |
 | `tree-scenarios.mjs` | More of them, comparing trees with the TypeScript ones |

@@ -1,4 +1,4 @@
 Workspace {
-    members: ["storage", "tests/native", "tests/wasm"]
+    members: ["storage", "tests/native", "wasm"]
     toolchain: "0.0.22"
 }

@@ -1,8 +1,7 @@
 # Blood SQLite spike
 
-Tests whether one Blood storage package can run both as a native program and inside a Durable
-Object. It has the whole `@supergranular/storage` engine: blocks, trees, revisions, commits, history, diffs,
-snapshots and garbage collection. Files and revision ids are the same as TypeScript's.
+Builds and tests [`blood/storage`](../storage/README.md), the storage engine, as a native program and as
+Wasm inside Node and a Durable Object. Files and revision ids are the same as TypeScript's.
 `packages/storage` ships the Wasm build. Its TypeScript engine, in `src/reference/`, is only for comparison.
 
 > **Warning:** don't open a file with the native program while anything that uses real SQLite has it
@@ -13,11 +12,11 @@ snapshots and garbage collection. Files and revision ids are the same as TypeScr
 
 | Path | What it is |
 |---|---|
-| `store/` | The shared Supergranular code. It reaches SQLite only through its `Sql` service |
-| `store/tree.blood` | The tree code, ported from `packages/storage/src/reference/prolly.ts` |
-| `store/engine.blood` | Revisions, commits, history and garbage collection, ported from `engine.ts` |
-| `native/` | A command-line program that runs `store` on a file with `bsqlite`, Blood's own SQLite |
-| `wasm/` | `store` as Wasm. It imports four SQL functions from its host |
+| `../storage/` | The storage package. Its engine reaches SQLite only through the `Sql` service |
+| `../storage/tree.blood` | The tree code, ported from `packages/storage/src/reference/prolly.ts` |
+| `../storage/engine.blood` | Revisions, commits, history and garbage collection, ported from `engine.ts` |
+| `native/` | A command-line program that runs the engine on a file with `bsqlite`, Blood's own SQLite |
+| `wasm/` | The engine as Wasm. It imports four SQL functions from its host |
 | `worker/` | The Durable Object and its tests |
 | `scenarios.mjs` | The checks that every host must pass |
 | `tree-scenarios.mjs` | More of them, comparing trees with the TypeScript ones |

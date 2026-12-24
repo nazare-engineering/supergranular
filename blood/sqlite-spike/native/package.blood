@@ -1,10 +1,9 @@
-/// Runs `supergranular_store` on a SQLite file through Blood's own `bsqlite`.
+/// Runs `supergranular.storage` on a SQLite file.
 Package {
     name: "supergranular_sqlite_native"
     entry: "supergranular_sqlite_native.main"
     caps: [.Clock, .Env, .Fs, .Stdio]
     deps: [
-        Dep { name: "supergranular_store" }
-        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "supergranular.storage", caps: [.Clock, .Fs, .Stdio] }
     ]
 }

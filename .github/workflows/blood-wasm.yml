@@ -49,12 +49,15 @@ jobs:
           name: supergranular-sqlite-spike
           path: |
             blood/sqlite-spike/dist
-            blood/sqlite-spike/**/package.lock
+            blood/package.lock
       - uses: actions/upload-artifact@v4
         with:
           name: storage-wasm
           path: packages/storage/wasm/storage.wasm
           if-no-files-found: error
+      - name: Install the Blood package from GitHub and use it
+        if: ${{ !cancelled() }}
+        run: scripts/blood/test-install.sh "$GITHUB_SHA"
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - name: Test natively on bsqlite, and as Wasm on Node's SQLite

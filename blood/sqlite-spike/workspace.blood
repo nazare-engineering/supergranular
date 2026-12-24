@@ -1,4 +1,0 @@
-Workspace {
-    members: ["store", "native", "wasm"]
-    toolchain: "0.0.22"
-}

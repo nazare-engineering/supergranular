@@ -5,6 +5,7 @@ Standalone pnpm workspace for Supergranular packages.
 ## Packages
 
 - `@supergranular/storage` — versioned key-value storage on SQLite, for Node and Cloudflare Durable Objects
+- [`supergranular.storage`](blood/storage/README.md) — the same storage for programs written in Blood
 - `@supergranular/graph` — graph primitives
 - `@supergranular/compute` — computation primitives
 

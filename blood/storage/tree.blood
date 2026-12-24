@@ -1,11 +1,15 @@
-/// Prolly trees over `Sql`: a port of packages/storage/src/prolly.ts and payload.ts.
+/// Prolly trees over `Sql`: a port of packages/storage/src/reference/prolly.ts and payload.ts.
 ///
 /// The same edits give the same root and the same blocks as TypeScript. Ranges are `lower <= key <
 /// upper`, and an empty `upper` means no limit.
-namespace supergranular_store
+namespace supergranular.storage
 
 priv const PUT: u8 = 1
 priv const DELETE: u8 = 0
+/// The kinds of change that `diff` writes.
+priv const ADDED: u8 = 1
+priv const REMOVED: u8 = 2
+priv const MODIFIED: u8 = 3
 /// Larger batches skip `rewrite` and rebuild from the list of leaves.
 priv const SPARSE_EDITS: u64 = 32
 
@@ -32,7 +36,7 @@ priv fn Edits.end_within(e: Edits, max_key: [u8], from: u64, to: u64) -> u64 {
 /// Call this inside a transaction, and roll it back if this fails. An empty `expected` means the
 /// root doesn't exist yet. `edits` repeats `1 || key || value` to put or `0 || key` to delete, where
 /// keys and values are `u32 length || bytes`, big-endian. The last edit of a key wins.
-pub fn apply(name: [u8], expected: [u8], edits: [u8]) -> [u8; 32] needs { Sql } fails { Failure } {
+pub fn apply(name: [u8], expected: [u8], edits: [u8]) -> [u8; 32] needs { Sql } fails { Error } {
     expect_root(name, expected)?
     let blocks: Vec<Chunk> = []
     let parsed = parse_edits(edits, mut blocks)?
@@ -51,7 +55,7 @@ pub fn apply(name: [u8], expected: [u8], edits: [u8]) -> [u8; 32] needs { Sql } 
 }
 
 /// Sorts the edits and encodes their values. Large values become payload blocks.
-fn parse_edits(input: [u8], mut blocks: Vec<Chunk>) -> Edits fails { Failure } {
+fn parse_edits(input: [u8], mut blocks: Vec<Chunk>) -> Edits fails { Error } {
     let raw: Vec<Edit> = []
     let r = std.bytes.Reader.new(input)
     while r.u8() is .Some(kind) {
@@ -90,7 +94,7 @@ fn parse_edits(input: [u8], mut blocks: Vec<Chunk>) -> Edits fails { Failure } {
 }
 
 /// Reads `u32 length || bytes` and returns where the bytes start and end.
-priv fn read_span(input: [u8], mut r: std.bytes.Reader) -> (u64, u64) fails { Failure } {
+priv fn read_span(input: [u8], mut r: std.bytes.Reader) -> (u64, u64) fails { Error } {
     let .Some(length) = r.u32_be() else { fail .BadInput }
     let start = r.pos()
     if r.skip(length.to_u64()) is .None { fail .BadInput }
@@ -114,7 +118,7 @@ priv fn push_value(value: [u8], mut bytes: Vec<u8>, mut blocks: Vec<Chunk>) {
 }
 
 /// Returns the root after `edits`, and adds the blocks it needs to `blocks`.
-fn mutate(root: [u8; 32], edits: Edits, mut blocks: Vec<Chunk>) -> [u8; 32] needs { Sql } fails { Failure } {
+fn mutate(root: [u8; 32], edits: Edits, mut blocks: Vec<Chunk>) -> [u8; 32] needs { Sql } fails { Error } {
     let count = edits.list.len()
     if count == 0 { return root }
     let node = load_node(root)?
@@ -139,7 +143,7 @@ priv fn stored(max_key: [u8], hash: [u8; 32]) -> Chunk {
 
 /// Lists the leaves below `at` and returns its height. All leaves have the same depth, so once
 /// `height` is known this doesn't read any more leaves.
-priv fn list_leaves(at: Chunk, height: Option<u64>, mut leaves: Vec<Chunk>, mut known: Set<(u64, u64, u64, u64)>) -> u64 needs { Sql } fails { Failure } {
+priv fn list_leaves(at: Chunk, height: Option<u64>, mut leaves: Vec<Chunk>, mut known: Set<(u64, u64, u64, u64)>) -> u64 needs { Sql } fails { Error } {
     let _ = known.insert(hash_id(at.hash))
     if height is .Some(0) {
         leaves.push(stored(at.max_key, at.hash))
@@ -164,7 +168,7 @@ priv fn list_leaves(at: Chunk, height: Option<u64>, mut leaves: Vec<Chunk>, mut 
 
 /// Merges `edits[from..to]` into the leaves they fall in. A leaf is kept as it is if it has no edits
 /// and starts where a new block starts.
-priv fn rechunk(leaves: Vec<Chunk>, edits: Edits, from: u64, to: u64, mut c: Chunker) needs { Sql } fails { Failure } {
+priv fn rechunk(leaves: Vec<Chunk>, edits: Edits, from: u64, to: u64, mut c: Chunker) needs { Sql } fails { Error } {
     let position = from
     for i in 0..leaves.len() {
         let start = position
@@ -224,7 +228,7 @@ priv fn keep_new(move chunks: Vec<Chunk>, known: Set<(u64, u64, u64, u64)>, mut 
 
 /// Tries to rewrite only the paths to the edited leaves. Returns the new hash, or `.None` if that
 /// would move a boundary outside this node. `last` means that nothing follows the node on its level.
-priv fn rewrite(hash: [u8; 32], node: Node, edits: Edits, from: u64, to: u64, last: bool, mut blocks: Vec<Chunk>) -> Option<[u8; 32]> needs { Sql } fails { Failure } {
+priv fn rewrite(hash: [u8; 32], node: Node, edits: Edits, from: u64, to: u64, last: bool, mut blocks: Vec<Chunk>) -> Option<[u8; 32]> needs { Sql } fails { Error } {
     if node.len() == 0 { return .None }
     let max_key = node.key(node.len() - 1)
     if node.leaf {
@@ -265,7 +269,7 @@ priv fn rewrite(hash: [u8; 32], node: Node, edits: Edits, from: u64, to: u64, la
 
 /// Cuts all leaves below `node` again. Returns `.None` if the result no longer fits in one node with
 /// the same largest key.
-priv fn rechunk_children(node: Node, edits: Edits, from: u64, to: u64, last: bool, mut blocks: Vec<Chunk>) -> Option<[u8; 32]> needs { Sql } fails { Failure } {
+priv fn rechunk_children(node: Node, edits: Edits, from: u64, to: u64, last: bool, mut blocks: Vec<Chunk>) -> Option<[u8; 32]> needs { Sql } fails { Error } {
     let leaves: Vec<Chunk> = []
     let known: Set<(u64, u64, u64, u64)> = Set.new<(u64, u64, u64, u64)>()
     for i in 0..node.len() {
@@ -291,7 +295,7 @@ priv fn rechunk_children(node: Node, edits: Edits, from: u64, to: u64, last: boo
 }
 
 /// Returns the value of `key` in the tree at `root`.
-pub fn get(root: [u8], key: [u8]) -> Option<Vec<u8>> needs { Sql } fails { Failure } {
+pub fn get(root: [u8], key: [u8]) -> Option<Vec<u8>> needs { Sql } fails { Error } {
     let node = load_node(root)?
     loop {
         let i = node.lower_bound(key)
@@ -306,14 +310,14 @@ pub fn get(root: [u8], key: [u8]) -> Option<Vec<u8>> needs { Sql } fails { Failu
 
 /// Returns up to `limit` entries as repeated `key || value`, each `u32 length || bytes`. Stops after
 /// the entry that reaches `max_bytes`, so that callers can read a large tree in parts.
-pub fn scan(root: [u8], lower: [u8], upper: [u8], reverse: bool, limit: u64, max_bytes: u64) -> Vec<u8> needs { Sql } fails { Failure } {
+pub fn scan(root: [u8], lower: [u8], upper: [u8], reverse: bool, limit: u64, max_bytes: u64) -> Vec<u8> needs { Sql } fails { Error } {
     let out: Vec<u8> = []
     let remaining = limit
     if limit > 0 { scan_node(root, lower, upper, reverse, max_bytes, mut remaining, mut out)? }
     out
 }
 
-priv fn scan_node(hash: [u8], lower: [u8], upper: [u8], reverse: bool, max_bytes: u64, mut remaining: u64, mut out: Vec<u8>) needs { Sql } fails { Failure } {
+priv fn scan_node(hash: [u8], lower: [u8], upper: [u8], reverse: bool, max_bytes: u64, mut remaining: u64, mut out: Vec<u8>) needs { Sql } fails { Error } {
     let node = load_node(hash)?
     for j in 0..node.len() {
         if remaining == 0 || out.len() >= max_bytes { return }
@@ -346,13 +350,13 @@ fn push_span(mut out: Vec<u8>, bytes: [u8]) {
 
 /// Returns the changes from one tree to another in key order: `1 || key || value` for added,
 /// `2 || key || value` for removed, and `3 || key || before || after` for modified.
-pub fn diff(from: [u8], to: [u8], lower: [u8], upper: [u8]) -> Vec<u8> needs { Sql } fails { Failure } {
+pub fn diff(from: [u8], to: [u8], lower: [u8], upper: [u8]) -> Vec<u8> needs { Sql } fails { Error } {
     let out: Vec<u8> = []
     diff_nodes(from, to, lower, upper, mut out)?
     out
 }
 
-priv fn diff_nodes(from: [u8], to: [u8], lower: [u8], upper: [u8], mut out: Vec<u8>) needs { Sql } fails { Failure } {
+priv fn diff_nodes(from: [u8], to: [u8], lower: [u8], upper: [u8], mut out: Vec<u8>) needs { Sql } fails { Error } {
     if std.bytes.eq(from, to) { return }
     let a = load_node(from)?
     let b = load_node(to)?
@@ -378,7 +382,7 @@ priv fn same_partitions(a: Node, b: Node) -> bool {
     true
 }
 
-priv fn load_leaves(move node: Node, lower: [u8], upper: [u8], mut leaves: Vec<Node>) needs { Sql } fails { Failure } {
+priv fn load_leaves(move node: Node, lower: [u8], upper: [u8], mut leaves: Vec<Node>) needs { Sql } fails { Error } {
     if node.leaf {
         if node.len() > 0 { leaves.push(move node) }
         return
@@ -397,7 +401,7 @@ priv fn after(leaves: Vec<Node>, p: Place) -> Place {
     Place { leaf: p.leaf + 1, item: 0 }
 }
 
-priv fn diff_leaves(left: Vec<Node>, right: Vec<Node>, lower: [u8], upper: [u8], mut out: Vec<u8>) needs { Sql } fails { Failure } {
+priv fn diff_leaves(left: Vec<Node>, right: Vec<Node>, lower: [u8], upper: [u8], mut out: Vec<u8>) needs { Sql } fails { Error } {
     let l = Place { leaf: 0, item: 0 }
     let r = Place { leaf: 0, item: 0 }
     while l.leaf < left.len() || r.leaf < right.len() {
@@ -407,7 +411,7 @@ priv fn diff_leaves(left: Vec<Node>, right: Vec<Node>, lower: [u8], upper: [u8],
         if order is .Less {
             let key = left[l.leaf].key(l.item)
             if in_range(key, lower, upper) {
-                out.push(2)
+                out.push(REMOVED)
                 push_span(mut out, key)
                 push_span(mut out, decode_value(left[l.leaf].value(l.item))?)
             }
@@ -415,7 +419,7 @@ priv fn diff_leaves(left: Vec<Node>, right: Vec<Node>, lower: [u8], upper: [u8],
         } else if order is .Greater {
             let key = right[r.leaf].key(r.item)
             if in_range(key, lower, upper) {
-                out.push(1)
+                out.push(ADDED)
                 push_span(mut out, key)
                 push_span(mut out, decode_value(right[r.leaf].value(r.item))?)
             }
@@ -425,7 +429,7 @@ priv fn diff_leaves(left: Vec<Node>, right: Vec<Node>, lower: [u8], upper: [u8],
             let before = left[l.leaf].value(l.item)
             let now = right[r.leaf].value(r.item)
             if !std.bytes.eq(before, now) && in_range(key, lower, upper) {
-                out.push(3)
+                out.push(MODIFIED)
                 push_span(mut out, key)
                 push_span(mut out, decode_value(before)?)
                 push_span(mut out, decode_value(now)?)

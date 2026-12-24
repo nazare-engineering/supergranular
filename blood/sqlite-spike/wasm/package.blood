@@ -1,8 +1,9 @@
-/// `supergranular_store` as a Wasm module. The host provides SQLite through the `supergranular_sql_*` imports.
+/// `supergranular.storage` as a Wasm module. The host provides SQLite through the `supergranular_sql_*` imports.
 Package {
     name: "supergranular_sqlite_wasm"
-    caps: []
-    deps: [Dep { name: "supergranular_store" }]
+    // `supergranular.storage` needs these for files. This module uses none of them.
+    caps: [.Clock, .Fs, .Stdio]
+    deps: [Dep { name: "supergranular.storage", caps: [.Clock, .Fs, .Stdio] }]
     ffi: Ffi {
         symbols: ["supergranular_*"]
         common: Link { ld_flags: ["--allow-undefined"] }

@@ -1,0 +1,220 @@
+/// Versioned key-value storage in a SQLite file.
+///
+///     let store = supergranular.storage.Storage.open("knowledge.sqlite")?
+///     defer supergranular.storage.Storage.close(move store)
+///     let id = store.commit(store.head()?, [supergranular.storage.Mutation.put("greeting", "hello")], .None)?
+///     let snapshot = store.snapshot(id)?
+///     defer supergranular.storage.Snapshot.close(move snapshot)
+///     let value = snapshot.get("greeting")?
+///
+/// Keys sort by their bytes. Ranges are `lower <= key < upper`, and an empty `upper` means no limit.
+namespace supergranular.storage
+
+pub struct Entry { pub key: Vec<u8>, pub value: Vec<u8> }
+
+pub enum Mutation {
+    Put { key: Vec<u8>, value: Vec<u8> },
+    Delete { key: Vec<u8> },
+}
+
+pub fn Mutation.put(key: [u8], value: [u8]) -> Mutation { Mutation.Put { key: key.to_vec(), value: value.to_vec() } }
+
+pub fn Mutation.delete(key: [u8]) -> Mutation { Mutation.Delete { key: key.to_vec() } }
+
+pub enum Change {
+    Added { key: Vec<u8>, after: Vec<u8> },
+    Modified { key: Vec<u8>, before: Vec<u8>, after: Vec<u8> },
+    Deleted { key: Vec<u8>, before: Vec<u8> },
+}
+
+pub struct ScanOptions {
+    pub lower: Vec<u8> = [],
+    pub upper: Vec<u8> = [],
+    /// Starts from the largest key.
+    pub reverse: bool = false,
+    pub limit: u64 = NO_LIMIT,
+}
+
+/// An open store.
+pub linear struct Storage { priv connection: std.sync.Shared<std.sync.Mutex<Connection>> }
+
+/// Opens the store at `path`, and creates it if the file doesn't exist.
+///
+/// Don't open a file while another program has it open through the original SQLite, such as Node or
+/// `sqlite3`. That can lose a saved commit: https://github.com/anomalyco/blood/issues/4048
+pub fn Storage.open(path: str) -> Storage needs { std.sys.Clock, std.sys.Fs } fails { Error } {
+    Storage.start(connect(path)?)?
+}
+
+/// Opens an empty store that is never saved.
+pub fn Storage.open_memory() -> Storage needs { std.sys.Clock, std.sys.Fs } fails { Error } {
+    Storage.start(connect_memory()?)?
+}
+
+priv fn Storage.start(move connection: std.sync.Shared<std.sync.Mutex<Connection>>) -> Storage needs { std.sys.Clock, std.sys.Fs } fails { Error } {
+    errdefer disconnect(move connection)
+    let timestamp = now_ms()
+    provide { Connected(connection) } {
+        Sql.exec("BEGIN IMMEDIATE")?
+        let _ = finish(try open(timestamp))?
+    }
+    Storage { connection: move connection }
+}
+
+/// Closes the store. Its open snapshots still work, and the file closes after the last one.
+pub fn Storage.close(move store: Storage) needs { std.sys.Fs } {
+    let Storage { connection } = move store
+    disconnect(move connection)
+}
+
+/// Returns the newest revision's id.
+pub fn Storage.head(store: Storage) -> [u8; 32] needs { std.sys.Fs } fails { Error } {
+    provide { Connected(store.connection) } { head()? }
+}
+
+pub fn Storage.revision(store: Storage, id: [u8]) -> Revision needs { std.sys.Fs } fails { Error } {
+    provide { Connected(store.connection) } { revision(id)? }
+}
+
+/// Applies `mutations` in order to the newest revision and returns the new revision's id. Fails with
+/// `Conflict` and changes nothing if the newest revision isn't `expected`.
+pub fn Storage.commit(mut store: Storage, expected: [u8], mutations: [Mutation], metadata: Option<Vec<u8>>) -> [u8; 32] needs { std.sys.Clock, std.sys.Fs } fails { Error } {
+    let edits = pack_mutations(mutations)
+    let timestamp = now_ms()
+    provide { Connected(store.connection) } {
+        Sql.exec("BEGIN IMMEDIATE")?
+        finish(try commit(expected, edits, metadata, timestamp))?
+    }
+}
+
+/// Returns up to `limit` revisions from `from` back towards the first one. Ends early where garbage
+/// collection removed the next one.
+pub fn Storage.history(store: Storage, from: [u8], limit: u64) -> Vec<Revision> needs { std.sys.Fs } fails { Error } {
+    provide { Connected(store.connection) } { history(from, limit)? }
+}
+
+/// Returns what changed from one revision to another, in key order.
+pub fn Storage.diff(store: Storage, from: [u8], to: [u8], lower: [u8], upper: [u8]) -> Vec<Change> needs { std.sys.Fs } fails { Error } {
+    provide { Connected(store.connection) } {
+        unpack_changes(diff(revision(from)?.root, revision(to)?.root, lower, upper)?)?
+    }
+}
+
+/// Deletes the data that nothing needs any more. Keeps the newest `keep_latest` revisions, those in
+/// `retain`, and what this store's open snapshots read. `keep_latest` must be at least 1.
+pub fn Storage.collect_garbage(mut store: Storage, keep_latest: u64, retain: [[u8; 32]]) -> Collected needs { std.sys.Fs } fails { Error } {
+    let retained: Vec<u8> = []
+    for id in retain { retained.push_bytes(id) }
+    let pinned: Vec<u8> = std.sync.Shared.with_mutex<Connection, Vec<u8>>(store.connection, |mut c: Connection| -> Vec<u8> {
+        let roots: Vec<u8> = []
+        for root in c.pinned { roots.push_bytes(root) }
+        roots
+    })
+    provide { Connected(store.connection) } {
+        Sql.exec("BEGIN IMMEDIATE")?
+        finish(try collect_garbage(keep_latest, retained, pinned))?
+    }
+}
+
+/// One revision's data, which stays readable until this is closed.
+///
+/// Garbage collection through the same `Storage` keeps that data. Garbage collection by another
+/// program, or through another `Storage`, doesn't know about it.
+pub linear struct Snapshot {
+    priv connection: std.sync.Shared<std.sync.Mutex<Connection>>,
+    priv id: [u8; 32],
+    priv root: [u8; 32],
+}
+
+/// Opens a snapshot of the revision `id`.
+pub fn Storage.snapshot(store: Storage, id: [u8]) -> Snapshot needs { std.sys.Fs } fails { Error } {
+    let found = store.revision(id)?
+    let root = found.root
+    std.sync.Shared.with_mutex<Connection, ()>(store.connection, |mut c: Connection| { c.pinned.push(root) })
+    Snapshot { connection: std.sync.Shared.share(store.connection), id: found.id, root }
+}
+
+pub fn Snapshot.close(move snapshot: Snapshot) needs { std.sys.Fs } {
+    let Snapshot { connection, id: _, root } = move snapshot
+    std.sync.Shared.with_mutex<Connection, ()>(connection, |mut c: Connection| {
+        for i in 0..c.pinned.len() {
+            if c.pinned[i] == root {
+                let _ = c.pinned.swap_remove(i)
+                break
+            }
+        }
+    })
+    disconnect(move connection)
+}
+
+/// The id of the revision this reads.
+pub fn Snapshot.revision(snapshot: Snapshot) -> [u8; 32] { snapshot.id }
+
+pub fn Snapshot.get(snapshot: Snapshot, key: [u8]) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Error } {
+    provide { Connected(snapshot.connection) } { get(snapshot.root, key)? }
+}
+
+/// Returns the entries that `options` selects. This holds all of them in memory.
+pub fn Snapshot.scan(snapshot: Snapshot, options: ScanOptions) -> Vec<Entry> needs { std.sys.Fs } fails { Error } {
+    provide { Connected(snapshot.connection) } {
+        unpack_entries(scan(snapshot.root, options.lower, options.upper, options.reverse, options.limit, NO_LIMIT)?)?
+    }
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } {
+    std.num.max(std.sys.Clock.wall().ns, 0).to_u64() / 1_000_000
+}
+
+/// Writes mutations in the format that `commit` reads.
+priv fn pack_mutations(mutations: [Mutation]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for mutation in mutations {
+        match mutation {
+            .Put { key, value } => {
+                out.push(PUT)
+                push_span(mut out, key)
+                push_span(mut out, value)
+            },
+            .Delete { key } => {
+                out.push(DELETE)
+                push_span(mut out, key)
+            },
+        }
+    }
+    out
+}
+
+priv fn unpack_entries(packed: [u8]) -> Vec<Entry> fails { Error } {
+    let out: Vec<Entry> = []
+    let r = std.bytes.Reader.new(packed)
+    while !r.is_empty() {
+        let key = take_span(mut r)?
+        let value = take_span(mut r)?
+        out.push(Entry { key: move key, value: move value })
+    }
+    out
+}
+
+priv fn unpack_changes(packed: [u8]) -> Vec<Change> fails { Error } {
+    let out: Vec<Change> = []
+    let r = std.bytes.Reader.new(packed)
+    while r.u8() is .Some(kind) {
+        let key = take_span(mut r)?
+        let first = take_span(mut r)?
+        if kind == ADDED {
+            out.push(Change.Added { key: move key, after: move first })
+        } else if kind == REMOVED {
+            out.push(Change.Deleted { key: move key, before: move first })
+        } else {
+            let after = take_span(mut r)?
+            out.push(Change.Modified { key: move key, before: move first, after: move after })
+        }
+    }
+    out
+}
+
+priv fn take_span(mut r: std.bytes.Reader) -> Vec<u8> fails { Error } {
+    let .Some(length) = r.u32_be() else { fail .Corrupt }
+    let .Some(bytes) = r.take(length.to_u64()) else { fail .Corrupt }
+    bytes.to_vec()
+}

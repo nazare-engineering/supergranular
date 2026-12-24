@@ -1,0 +1,112 @@
+/// `Sql` on Blood's own SQLite, `bsqlite`.
+namespace supergranular.storage
+
+priv const BUSY_TIMEOUT_MS: i64 = 5000
+
+/// A connection, and the trees that open snapshots read from it.
+linear struct Connection { db: bsqlite.Database, pinned: Vec<[u8; 32]> }
+
+/// `Sql` on a file, which it creates if needed. Closes the file when its scope ends.
+///
+/// Most programs want `Storage.open`. This is for calling functions such as `commit` directly.
+pub layer Sqlite(path: str): Sql needs { std.sys.Fs } fails { Error } {
+    let connection: std.sync.Shared<std.sync.Mutex<Connection>> = connect(path)?
+    defer disconnect(move connection)
+
+    fn exec(sql: str) fails { Error } { sqlite_exec(connection, sql)? }
+    fn run(sql: str, a: [u8], b: [u8]) -> u64 fails { Error } { sqlite_run(connection, sql, a, b)? }
+    fn get(sql: str, a: [u8]) -> Option<Vec<u8>> fails { Error } { sqlite_get(connection, sql, a)? }
+}
+
+/// `Sql` on a connection that stays open afterwards.
+layer Connected(connection: std.sync.Shared<std.sync.Mutex<Connection>>): Sql needs { std.sys.Fs } {
+    fn exec(sql: str) fails { Error } { sqlite_exec(connection, sql)? }
+    fn run(sql: str, a: [u8], b: [u8]) -> u64 fails { Error } { sqlite_run(connection, sql, a, b)? }
+    fn get(sql: str, a: [u8]) -> Option<Vec<u8>> fails { Error } { sqlite_get(connection, sql, a)? }
+}
+
+fn connect(path: str) -> std.sync.Shared<std.sync.Mutex<Connection>> needs { std.sys.Fs } fails { Error } {
+    match move (try open_file(path)) {
+        .Ok(db) => std.sync.Shared.new_mutex<Connection>(Connection { db: move db, pinned: [] }),
+        .Err(e) => fail from_sqlite(e),
+    }
+}
+
+fn connect_memory() -> std.sync.Shared<std.sync.Mutex<Connection>> needs { std.sys.Fs } fails { Error } {
+    match move (try bsqlite.Database.open_memory_rw()) {
+        .Ok(db) => std.sync.Shared.new_mutex<Connection>(Connection { db: move db, pinned: [] }),
+        .Err(e) => fail from_sqlite(e),
+    }
+}
+
+/// Closes the file if nothing else shares the connection.
+fn disconnect(move connection: std.sync.Shared<std.sync.Mutex<Connection>>) needs { std.sys.Fs } {
+    std.sync.Shared.release_mutex_with<Connection>(move connection, |move c: Connection| {
+        let Connection { db, pinned: _ } = move c
+        bsqlite.Database.close(move db)
+    })
+}
+
+priv fn open_file(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db: bsqlite.Database = bsqlite.Database.open_rw(path)?
+    errdefer bsqlite.Database.close(move db)
+    db.set_busy_timeout(std.time.millis(BUSY_TIMEOUT_MS))
+    for pragma in ["PRAGMA journal_mode = WAL", "PRAGMA synchronous = FULL", "PRAGMA foreign_keys = ON"] {
+        let _ = db.exec(pragma)?
+    }
+    move db
+}
+
+priv fn from_sqlite(e: bsqlite.Error) -> Error {
+    if e is .Busy { Error.Busy } else { Error.Database }
+}
+
+priv fn sqlite_exec(connection: std.sync.Shared<std.sync.Mutex<Connection>>, sql: str) needs { std.sys.Fs } fails { Error } {
+    std.sync.Shared.with_mutex<Connection, ()>(connection, |mut c: Connection| {
+        match (try c.db.exec(sql)) {
+            .Ok(_) => (),
+            .Err(e) => fail from_sqlite(e),
+        }
+    })
+}
+
+priv fn sqlite_run(connection: std.sync.Shared<std.sync.Mutex<Connection>>, sql: str, a: [u8], b: [u8]) -> u64 needs { std.sys.Fs } fails { Error } {
+    let changed: i64 = std.sync.Shared.with_mutex<Connection, i64>(connection, |mut c: Connection| -> i64 {
+        match (try c.db.exec_params(sql, [bsqlite.OwnedVal.blob(a), bsqlite.OwnedVal.blob(b)])) {
+            .Ok(count) => count,
+            .Err(e) => fail from_sqlite(e),
+        }
+    })
+    changed.to_u64()
+}
+
+priv fn sqlite_get(connection: std.sync.Shared<std.sync.Mutex<Connection>>, sql: str, a: [u8]) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Error } {
+    let rows: bsqlite.RowSet = std.sync.Shared.with_mutex<Connection, bsqlite.RowSet>(connection, |mut c: Connection| -> bsqlite.RowSet {
+        match move (try c.db.query_params(sql, [bsqlite.OwnedVal.blob(a)])) {
+            .Ok(found) => found,
+            .Err(e) => fail from_sqlite(e),
+        }
+    })
+    let .Some(cell) = rows.cell(0, 0) else { return .None }
+    let .Some(value) = cell.as_blob() else { fail .Corrupt }
+    .Some(value.to_vec())
+}
+
+/// Commits the open transaction if `result` is a success, and rolls it back otherwise.
+pub fn finish<T>(move result: Result<T, Error>) -> T needs { Sql } fails { Error } {
+    match move result {
+        .Ok(value) => {
+            match (try Sql.exec("COMMIT")) {
+                .Ok(_) => value,
+                .Err(e) => {
+                    let _ = try Sql.exec("ROLLBACK")
+                    fail e
+                },
+            }
+        },
+        .Err(e) => {
+            let _ = try Sql.exec("ROLLBACK")
+            fail e
+        },
+    }
+}

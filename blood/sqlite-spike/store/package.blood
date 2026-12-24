@@ -1,5 +1,0 @@
-/// Supergranular block and root storage over any SQLite. No files, network or C functions.
-Package {
-    name: "supergranular_store"
-    caps: []
-}

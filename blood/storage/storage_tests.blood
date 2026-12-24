@@ -1,0 +1,136 @@
+namespace supergranular.storage
+
+priv fn text(value: Option<Vec<u8>>) -> str {
+    match value {
+        .Some(bytes) => bytes.to_str() ?? "not text",
+        .None => "none",
+    }
+}
+
+/// Entries as `key=value`, separated by spaces.
+priv fn listed(entries: Vec<Entry>) -> str {
+    let out: str = ""
+    for e in entries {
+        if out.len() > 0 { out.push(" ") }
+        out.push(e.key.to_str() ?? "?")
+        out.push("=")
+        out.push(e.value.to_str() ?? "?")
+    }
+    out
+}
+
+test "commits, reads, and scans" {
+    provide { std.sys.Fs.Empty, std.sys.Clock.Test } {
+        let store = Storage.open_memory()?
+        defer Storage.close(move store)
+        let first = store.head()?
+        let id = store.commit(first, [
+            Mutation.put("b", "2"), Mutation.put("a", "1"), Mutation.put("c", "old"), Mutation.put("c", "3"),
+            Mutation.put("d", "4"), Mutation.delete("d"),
+        ], .None)?
+        assert store.head()? == id
+
+        let snapshot = store.snapshot(id)?
+        defer Snapshot.close(move snapshot)
+        assert snapshot.revision() == id
+        assert text(snapshot.get("a")?) == "1"
+        assert text(snapshot.get("d")?) == "none"
+        assert listed(snapshot.scan(ScanOptions {})?) == "a=1 b=2 c=3"
+        assert listed(snapshot.scan(ScanOptions { reverse: true, limit: 2 })?) == "c=3 b=2"
+        assert listed(snapshot.scan(ScanOptions { lower: "b".to_vec(), upper: "c".to_vec() })?) == "b=2"
+        assert snapshot.scan(ScanOptions { limit: 0 })?.is_empty()
+    }
+}
+
+test "refuses a commit on an old head" {
+    provide { std.sys.Fs.Empty, std.sys.Clock.Test } {
+        let store = Storage.open_memory()?
+        defer Storage.close(move store)
+        let first = store.head()?
+        let id = store.commit(first, [Mutation.put("a", "1")], .None)?
+        assert (try store.commit(first, [Mutation.put("a", "2")], .None)) is .Err(.Conflict)
+        assert store.head()? == id
+        // The failed transaction is over, so the next commit works.
+        let _ = store.commit(id, [Mutation.put("a", "3")], .None)?
+    }
+}
+
+test "lists history and changes" {
+    provide { std.sys.Fs.Empty, std.sys.Clock.Test } {
+        let store = Storage.open_memory()?
+        defer Storage.close(move store)
+        let first = store.head()?
+        let second = store.commit(first, [Mutation.put("a", "1"), Mutation.put("b", "1")], .None)?
+        std.sys.Clock.TestControl.advance(std.time.millis(7))
+        let third = store.commit(second, [
+            Mutation.delete("a"), Mutation.put("b", "2"), Mutation.put("c", "3"),
+        ], .Some("note".to_vec()))?
+
+        let revisions = store.history(third, NO_LIMIT)?
+        assert revisions.len() == 3
+        assert revisions[0].id == third && revisions[0].parent == .Some(second)
+        assert revisions[0].timestamp == 7 && revisions[0].sequence == 2
+        assert text(revisions[0].metadata.clone()) == "note"
+        assert revisions[2].id == first && revisions[2].parent is .None
+        assert store.history(third, 1)?.len() == 1
+
+        let changes = store.diff(second, third, [], [])?
+        assert changes.len() == 3
+        assert changes[0] is .Deleted { key, before } && key == "a".to_vec() && before == "1".to_vec()
+        assert changes[1] is .Modified { key, before, after } && key == "b".to_vec() && before == "1".to_vec() && after == "2".to_vec()
+        assert changes[2] is .Added { key, after } && key == "c".to_vec() && after == "3".to_vec()
+        assert store.diff(second, third, "b", "c")?.len() == 1
+    }
+}
+
+test "garbage collection keeps what open snapshots read" {
+    provide { std.sys.Fs.Empty, std.sys.Clock.Test } {
+        let store = Storage.open_memory()?
+        defer Storage.close(move store)
+        let large: Vec<u8> = std.Vec.zeroed_u8(100_000)
+        let old = store.commit(store.head()?, [Mutation.put("a", large)], .None)?
+        let new = store.commit(old, [Mutation.put("a", "new")], .None)?
+        // Two snapshots of one revision, so that closing one must not release the other.
+        let one = store.snapshot(old)?
+        let two = store.snapshot(old)?
+        Snapshot.close(move one)
+        let kept = try store.collect_garbage(1, [])
+        let value = try two.get("a")
+        Snapshot.close(move two)
+        assert kept is .Ok(_)
+        assert value is .Ok(.Some(bytes)) && bytes.len() == 100_000
+
+        assert (try store.revision(old)) is .Err(.RevisionNotFound)
+        let done = store.collect_garbage(1, [])?
+        // The old tree's leaf and its large value.
+        assert done.deleted_blocks == 2 && done.retained_revisions == 1
+        assert store.revision(new)?.id == new
+        assert (try store.collect_garbage(0, [])) is .Err(.BadInput)
+    }
+}
+
+test "keeps data in a file" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Test } {
+        let folder = std.r#test.TempDir.with_prefix("supergranular")?
+        defer std.r#test.TempDir.close_quiet(move folder)
+        let path = folder.join("store.sqlite")?
+
+        let store = Storage.open(path)?
+        let id = write_greeting(mut store) ?? [0u8; 32]
+        Storage.close(move store)
+
+        let again = Storage.open(path)?
+        let head = try again.head()
+        let opened = try again.snapshot(id)
+        // The snapshot keeps the file open after its store closes.
+        Storage.close(move again)
+        let snapshot = opened?
+        defer Snapshot.close(move snapshot)
+        assert head == .Ok(id)
+        assert text(snapshot.get("greeting")?) == "hello"
+    }
+}
+
+priv fn write_greeting(mut store: Storage) -> [u8; 32] needs { std.sys.Clock, std.sys.Fs } fails { Error } {
+    store.commit(store.head()?, [Mutation.put("greeting", "hello")], .None)?
+}

@@ -1,16 +1,18 @@
 /// Supergranular block and root storage, written against a small SQL service so that the same code runs on
 /// `bsqlite` in a native program and on a Durable Object's SQLite through Wasm.
 ///
-/// The tables match packages/storage/src/persistence-sqlite.ts, so both can open the same file.
-namespace supergranular_store
+/// The tables match packages/storage/src/reference/persistence-sqlite.ts, so both can open the same file.
+namespace supergranular.storage
 
 pub const HASH_LENGTH: u64 = 32
 priv const HASH_DOMAIN: [u8; 31] = b"supergranular/storage/block/v2\x00"
 
 @derive(Copy, Eq, Show)
-pub enum Failure {
+pub enum Error {
     /// The database refused a statement. The host keeps the details.
     Database,
+    /// Another connection kept the file locked for too long.
+    Busy,
     /// The root has moved since the caller read it.
     Conflict,
     /// The new root names a block that isn't stored.
@@ -24,8 +26,8 @@ pub enum Failure {
 }
 
 /// Failures as C and Wasm hosts see them. -1 is `not found`.
-pub fn status(failure: Failure) -> i32 {
-    match failure {
+pub fn status(error: Error) -> i32 {
+    match error {
         .Database => -2,
         .Conflict => -3,
         .MissingBlock => -4,
@@ -33,16 +35,17 @@ pub fn status(failure: Failure) -> i32 {
         .Corrupt => -6,
         .RevisionNotFound => -7,
         .UnsupportedFormat => -8,
+        .Busy => -9,
     }
 }
 
 /// What Supergranular needs from SQLite. Every `?` binds a BLOB.
 pub service Sql {
-    fn exec(sql: str) fails { Failure }
+    fn exec(sql: str) fails { Error }
     /// Runs one statement and returns how many rows it changed.
-    fn run(sql: str, a: [u8], b: [u8]) -> u64 fails { Failure }
+    fn run(sql: str, a: [u8], b: [u8]) -> u64 fails { Error }
     /// Returns the first column of the first row, which must be a BLOB.
-    fn get(sql: str, a: [u8]) -> Option<Vec<u8>> fails { Failure }
+    fn get(sql: str, a: [u8]) -> Option<Vec<u8>> fails { Error }
 }
 
 priv const SELECT_ROOT: str = "SELECT hash FROM roots WHERE name = CAST(? AS TEXT)"
@@ -52,7 +55,7 @@ priv const SELECT_METADATA: str = "SELECT value FROM storage_metadata WHERE key 
 priv const INSERT_BLOCK: str = "INSERT INTO blocks(hash, data) VALUES (?, ?) ON CONFLICT(hash) DO NOTHING"
 
 /// Creates the tables if they don't exist, and checks the format version if they do.
-pub fn create_tables() needs { Sql } fails { Failure } {
+pub fn create_tables() needs { Sql } fails { Error } {
     Sql.exec("CREATE TABLE IF NOT EXISTS blocks (hash BLOB PRIMARY KEY NOT NULL, data BLOB NOT NULL) WITHOUT ROWID")?
     Sql.exec("CREATE TABLE IF NOT EXISTS roots (name TEXT PRIMARY KEY NOT NULL, hash BLOB NOT NULL, FOREIGN KEY (hash) REFERENCES blocks(hash)) WITHOUT ROWID")?
     Sql.exec("CREATE TABLE IF NOT EXISTS storage_metadata (key TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL) WITHOUT ROWID")?
@@ -70,11 +73,11 @@ pub fn block_hash(data: [u8]) -> [u8; 32] {
     out
 }
 
-pub fn read_root(name: [u8]) -> Option<Vec<u8>> needs { Sql } fails { Failure } {
+pub fn read_root(name: [u8]) -> Option<Vec<u8>> needs { Sql } fails { Error } {
     Sql.get(SELECT_ROOT, name)?
 }
 
-pub fn read_block(hash: [u8]) -> Option<Vec<u8>> needs { Sql } fails { Failure } {
+pub fn read_block(hash: [u8]) -> Option<Vec<u8>> needs { Sql } fails { Error } {
     if hash.len() != HASH_LENGTH { fail .BadInput }
     let .Some(data) = Sql.get(SELECT_BLOCK, hash)? else { return .None }
     let actual = block_hash(data)
@@ -86,7 +89,7 @@ pub fn read_block(hash: [u8]) -> Option<Vec<u8>> needs { Sql } fails { Failure }
 ///
 /// Call this inside a transaction, and roll it back if this fails. An empty `expected` means the
 /// root doesn't exist yet. `blocks` repeats `u32 length || data`, big-endian, with no empty blocks.
-pub fn publish(name: [u8], expected: [u8], next: [u8], blocks: [u8]) needs { Sql } fails { Failure } {
+pub fn publish(name: [u8], expected: [u8], next: [u8], blocks: [u8]) needs { Sql } fails { Error } {
     if next.len() != HASH_LENGTH { fail .BadInput }
     expect_root(name, expected)?
     let r = std.bytes.Reader.new(blocks)
@@ -101,7 +104,7 @@ pub fn publish(name: [u8], expected: [u8], next: [u8], blocks: [u8]) needs { Sql
 }
 
 /// Fails unless the root is still `expected`, where empty means that it doesn't exist.
-fn expect_root(name: [u8], expected: [u8]) needs { Sql } fails { Failure } {
+fn expect_root(name: [u8], expected: [u8]) needs { Sql } fails { Error } {
     let unmoved = match read_root(name)? {
         .Some(current) => std.bytes.eq(current, expected),
         .None => expected.len() == 0,
@@ -109,14 +112,14 @@ fn expect_root(name: [u8], expected: [u8]) needs { Sql } fails { Failure } {
     if !unmoved { fail .Conflict }
 }
 
-fn insert_block(hash: [u8], data: [u8]) needs { Sql } fails { Failure } {
+fn insert_block(hash: [u8], data: [u8]) needs { Sql } fails { Error } {
     if Sql.run(INSERT_BLOCK, hash, data)? == 0 {
         let .Some(saved) = Sql.get(SELECT_BLOCK, hash)? else { fail .Corrupt }
         if !std.bytes.eq(saved, data) { fail .Corrupt }
     }
 }
 
-fn set_root(name: [u8], next: [u8]) needs { Sql } fails { Failure } {
+fn set_root(name: [u8], next: [u8]) needs { Sql } fails { Error } {
     if Sql.get(SELECT_BLOCK, next)? is .None { fail .MissingBlock }
     let _ = Sql.run(SET_ROOT, name, next)?
 }

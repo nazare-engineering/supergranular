@@ -142,6 +142,10 @@ priv fn open_and_run(args: Vec<str>) -> str needs { std.sys.Fs, std.sys.Stdio } 
     provide { FileSql(args[1]) } { command(args)? }
 }
 
+priv fn print_line(line: str) -> bool needs { std.sys.Stdio } {
+    (try std.sys.Stdio.write_out("$line\n")) is .Ok(_)
+}
+
 pub fn main() -> u8 {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
         let args = std.os.args()
@@ -150,12 +154,9 @@ pub fn main() -> u8 {
             return 2
         }
         match move (try open_and_run(args)) {
-            .Ok(line) => {
-                std.sys.Stdio.println(line)
-                0
-            },
+            .Ok(line) => if print_line(line) { 0 } else { 3 },
             .Err(e) => {
-                std.sys.Stdio.println("failed ${kbs_store.status(e)}")
+                let _ = print_line("failed ${kbs_store.status(e)}")
                 1
             },
         }

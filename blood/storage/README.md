@@ -17,7 +17,7 @@ needs nothing else, because SQLite is included as Blood's own `bsqlite` package.
 It's tested with Blood 0.0.22 on Linux x86-64.
 
 ```sh
-blood pkg add github:nazare-engineering/supergranular@v0.1.0-alpha.3 --name supergranular.storage --path blood/storage
+blood pkg add github:nazare-engineering/supergranular@v0.1.0-alpha.4 --name supergranular.storage --path blood/storage
 ```
 
 Blood gives packages no access to files or the clock until you allow it. Your `package.blood` needs these
@@ -29,7 +29,7 @@ deps: [
         name: "supergranular.storage"
         source: .Git {
             url: "https://github.com/nazare-engineering/supergranular.git"
-            tag: "v0.1.0-alpha.3"
+            tag: "v0.1.0-alpha.4"
             path: "blood/storage"
         }
         caps: [.Clock, .Fs, .Stdio]

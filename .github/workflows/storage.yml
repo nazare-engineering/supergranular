@@ -7,20 +7,27 @@ on:
     - cron: '23 3 * * *'
   workflow_dispatch:
   workflow_call:
+    inputs:
+      full:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   engines:
     # Branch pushes already run Blood directly. PRs verify the merge result.
-    if: github.event_name != 'push' || github.ref_type == 'tag'
+    if: github.event_name != 'push' || inputs.full
     uses: ./.github/workflows/blood.yml
   storage:
     timeout-minutes: 45
     env:
-      FULL: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' }}
+      FULL: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.full || github.head_ref == 'automation/storage-alpha' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24.13.0'
@@ -28,6 +35,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm --filter @supergranular/storage test
+      - name: Test the release planner
+        run: node --test scripts/release/*.test.mjs
+      - name: Preview pending changesets
+        if: github.event_name == 'pull_request' && github.head_ref != 'automation/storage-alpha'
+        run: node scripts/release/run.mjs preview
+      - name: Verify the release PR against current main
+        if: github.event_name == 'pull_request' && github.head_ref == 'automation/storage-alpha'
+        run: node scripts/release/run.mjs verify
       - name: Check canonical trees, mutation sequences and deletion matrix
         run: pnpm storage:properties "${{ env.FULL == 'true' && 'nightly' || 'pr' }}"
       - name: Check block read and SQL budgets
@@ -38,7 +53,7 @@ jobs:
   integrity:
     name: Storage integrity
     needs: [engines, storage]
-    if: always() && (github.event_name != 'push' || github.ref_type == 'tag')
+    if: always() && (github.event_name != 'push' || inputs.full)
     runs-on: ubuntu-latest
     steps:
       - run: |

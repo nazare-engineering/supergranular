@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.0-alpha.4
+
+### Improvements
+
+- Propagate changed tree boundaries across parents for any batch size. Page scans, diffs and history, and transfer oversized WASM results in one execution. Existence checks skip external payloads. Garbage collection batches hash enumeration and range deletion. Node defers the SQLite writer lock until publication and retries once on contention.
+
+### Fixes
+
+- Collapse reused single-child branches after large deletions so the root matches a full rebuild. TypeScript distinguishes tree roots from revision IDs while accepting raw byte arrays. The persisted format remains v2.
+
 ## 0.1.0-alpha.2
 
 - The engine is now written in Blood and included as WebAssembly. The `Storage` interface is the same, and

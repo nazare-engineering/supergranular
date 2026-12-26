@@ -128,9 +128,27 @@ fn mutate(root: [u8; 32], edits: Edits, mut blocks: Vec<Chunk>) -> [u8; 32] need
         c.flush()
         let parent = levels.len() - 1
         for chunk in c.chunks { levels[parent].push(chunk.max_key, chunk.hash) }
+        let branch = !c.leaf
         keep_new(move c.chunks, known, mut blocks)
         if aligned(levels, 0, parent) {
-            if levels[parent].only_child() is .Some(child) { return child }
+            if levels[parent].only_child() is .Some(single) {
+                let child = single
+                // A reused final subtree can contain several partial levels
+                // that were never visited by the bottom-up flush.
+                if branch {
+                    // A newly built child is already normalized by the lower
+                    // levels and may not have been written to SQLite yet.
+                    for block in blocks {
+                        if block.hash == child { return child }
+                    }
+                    loop {
+                        let node = load_node(child)?
+                        if node.leaf || node.len() != 1 { break }
+                        child = node.child(0)
+                    }
+                }
+                return child
+            }
         }
     }
     let .Some(top) = levels.try_pop() else { fail .Corrupt }

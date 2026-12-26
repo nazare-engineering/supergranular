@@ -1,9 +1,23 @@
 name: Storage conformance
-on: [push, pull_request]
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
+  engines:
+    # Branch pushes already run Blood directly. PRs verify the merge result.
+    if: github.event_name != 'push' || github.ref_type == 'tag'
+    uses: ./.github/workflows/blood.yml
   storage:
+    timeout-minutes: 45
+    env:
+      FULL: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -14,3 +28,19 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm --filter @supergranular/storage test
+      - name: Check canonical trees, mutation sequences and deletion matrix
+        run: pnpm storage:properties "${{ env.FULL == 'true' && 'nightly' || 'pr' }}"
+      - name: Check block read and SQL budgets
+        run: node benchmarks/storage/audit.mjs --check ${{ env.FULL == 'true' && '--large' || '' }}
+      - name: Grow and collapse a million-key tree
+        if: env.FULL == 'true'
+        run: node blood/tests/properties/stress.mjs
+  integrity:
+    name: Storage integrity
+    needs: [engines, storage]
+    if: always() && (github.event_name != 'push' || github.ref_type == 'tag')
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          test "${{ needs.engines.result }}" = success
+          test "${{ needs.storage.result }}" = success

@@ -193,6 +193,30 @@ try {
       });
     }
   }
+  if (process.argv.includes("--check")) {
+    // Use deterministic work counters. Durations vary with runner load.
+    const budgets = [
+      ["100000 replace 1", "blocks", 20],
+      ["100000 replace 33", "blocks", 25],
+      ["100000 append", "blocks", 25],
+      ["100000 diff append", "blocks", 50],
+      ["10k diff consume 1", "blocks", 50],
+      ["1048576 has", "blocks", 1],
+      ["1048576 get", "blocks", 2],
+      ["65521 scan one", "blocks", 1],
+      ["memory history first", "blocks", 64],
+      ["memory GC 10002 blocks", "sql", 30],
+    ];
+    if (process.argv.includes("--large"))
+      budgets.push(["memory GC 1000000", "sql", 2000]);
+    for (const [label, field, max] of budgets) {
+      const row = rows.find((r) => r.label === label);
+      assert.ok(
+        row && row[field] <= max,
+        `${label}: expected <= ${max} ${field}, got ${row?.[field]}`,
+      );
+    }
+  }
   console.error(
     process.version,
     cpus()[0].model,

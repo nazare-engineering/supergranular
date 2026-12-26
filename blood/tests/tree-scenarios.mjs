@@ -1,5 +1,8 @@
 // Checks the Blood trees against packages/storage's TypeScript ones, on any host.
 // `open()` returns a store. Its methods may be async.
+import collapse from "../../conformance/storage/regressions/root-collapse-356.json" with {
+  type: "json",
+};
 import { encodePayload } from "../../packages/storage/dist/reference/payload.js";
 import {
   buildTree,
@@ -121,6 +124,54 @@ async function expectedChanges(reference, from, to, range) {
 }
 
 export const treeScenarios = {
+  "tree: deleting a prefix collapses a reused singleton branch": async ({
+    open,
+  }) => {
+    const store = await open();
+    const entries = Array.from({ length: collapse.entries }, (_, i) => ({
+      key: new TextEncoder().encode(
+        String(i).padStart(collapse.decimalWidth, "0"),
+      ),
+      value: Uint8Array.from(collapse.value),
+    }));
+    const base = await store.apply("tree", null, entries);
+    const deletes = entries
+      .slice(0, collapse.deletePrefix)
+      .map(({ key }) => ({ key }));
+    const root = await store.apply("tree", base, deletes);
+    same(hex(root), collapse.expectedRoot, "collapsed root");
+    same(
+      showEntries(await store.scan(root)),
+      showEntries(entries.slice(collapse.deletePrefix)),
+      "remaining entries",
+    );
+  },
+  "tree: a collapsed root can be a newly completed internal block": async ({
+    open,
+  }) => {
+    const store = await open();
+    const entries = Array.from({ length: 315 }, (_, i) => ({
+      key: new TextEncoder().encode(
+        String(i < 250 ? i : 10000 + i - 250).padStart(8, "0"),
+      ),
+      value: i < 250 ? Uint8Array.of(i) : new Uint8Array(),
+    }));
+    entries.push({ key: Uint8Array.of(211, 2), value: Uint8Array.of(211, 2) });
+    const base = await store.apply("tree", null, entries);
+    const removed = entries.splice(164, 2);
+    const root = await store.apply(
+      "tree",
+      base,
+      removed.map(({ key }) => ({ key })),
+    );
+    const expected = buildTree(
+      entries.map(({ key, value }) => ({
+        key,
+        value: encodePayload(value).value,
+      })),
+    );
+    same(hex(root), hex(expected.root), "new internal root");
+  },
   "tree: matches TypeScript through random edits": async ({ open }) => {
     const store = await open();
     const reference = new Reference();

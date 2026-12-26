@@ -40,6 +40,30 @@ and rolls back its own transactions, because Durable Objects don't allow `BEGIN`
 ([anomalyco/blood#3814](https://github.com/anomalyco/blood/issues/3814)), so garbage collection deletes
 blocks in batches.
 
+## Canonical tree checks
+
+Run `pnpm install --frozen-lockfile` and `pnpm build` first. The property runner uses the checked-in WASM module. After editing Blood, rebuild it before testing. On macOS the full script builds both the native test executable and WASM and includes the local tier.
+
+| Command | Generated sequences | Prefix and suffix deletion cases |
+|---|---:|---:|
+| `pnpm storage:properties local` | 100 | 1,204 |
+| `pnpm storage:properties pr` | 1,000 | 25,090 |
+| `pnpm storage:properties nightly` | 50,000 | 129,088 |
+
+Each generated commit is checked against a plain map sorted by byte key and rebuilt using the TypeScript full builder. The structural validator walks SQLite blocks, checks content hashes, key ordering, routing maxima, canonical cuts, payloads, leaf depth and root normalization. Generated edits include deletions around the observed cuts. Each sequence also checks retained state after GC, both scan directions and applying the diff. A sample runs on disk and reopens the file.
+
+The full deletion matrix covers 1 through 1,024 initial entries and keeps 0 through 64 where possible, from either end. The shared scenarios include the [356-key regression](../../conformance/storage/regressions/root-collapse-356.json) on native Blood, Node and Workers.
+
+### Investigating failures
+
+Fast-check prints a minimized sequence and a replay command with `FC_SEED` and `FC_PATH`. Run that command against the same generator and lockfile. A root mismatch includes the first differing path. Reduce the case to a deterministic scenario in `tree-scenarios.mjs`, storing reusable inputs in `conformance/storage/regressions/`. Confirm it fails on the affected engine and passes after the fix.
+
+### Continuous integration
+
+The PR workflow combines the engine builds, committed WASM comparison, platform tests, properties and operation budgets into **Storage integrity**. Select that check in the GitHub rules for `main` after its first PR run to enforce it at merge time. Push runs on branches also exercise the PR tier.
+
+At 03:23 UTC daily, on manual dispatch, and before the npm publish job, the workflow runs the full tier with a fresh logged seed. It also runs `node blood/tests/properties/stress.mjs` for one million entries and `node benchmarks/storage/audit.mjs --check --large` for operation counts including a million-block sweep. The PR performance check omits `--large`. Durations are informational.
+
 ## Build and test
 
 ### On a Mac

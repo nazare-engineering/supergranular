@@ -8,9 +8,11 @@
     "clean": "tsc --build --clean",
     "dev": "tsc --build --watch --preserveWatchOutput",
     "test": "pnpm --recursive --if-present test",
+    "storage:properties": "node blood/tests/properties/run.mjs",
     "typecheck": "tsc --build --pretty false"
   },
   "devDependencies": {
+    "fast-check": "^4.11.1",
     "typescript": "^5.9.3"
   }
 }

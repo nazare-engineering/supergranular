@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Collapse reused single-child branches after large deletions so the root matches a full rebuild.
+
 - Incremental tree edits now propagate changed boundaries across parents for any batch size.
 - Scans, diffs and history are paged. Oversized WASM results execute once.
 - Snapshot existence checks skip external payloads. GC batches hash enumeration and range deletion.

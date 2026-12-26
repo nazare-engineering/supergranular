@@ -1,6 +1,8 @@
 name: Blood
 on:
+  workflow_call:
   push:
+    branches: ["**"]
     paths:
       - .github/workflows/blood.yml
       - benchmarks/storage/plain-sqlite.mjs
@@ -11,7 +13,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: blood-${{ github.ref }}
+  group: blood-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   package:
@@ -22,6 +24,7 @@ jobs:
       - run: scripts/blood/setup-linux.sh
       - run: scripts/blood/test-storage.sh
   install:
+    if: github.event_name == 'push' && github.ref_type == 'branch'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

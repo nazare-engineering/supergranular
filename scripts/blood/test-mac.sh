@@ -42,6 +42,8 @@ finish() { # Waits for all steps, and shows the output of those that failed.
 
 build_wasm() {
   cd "$root/blood" && blood pkg fetch && blood check &&
+    mkdir -p tests/dist &&
+    blood build supergranular_sqlite_native.main -o tests/dist/supergranular-sqlite &&
     blood build supergranular_sqlite_wasm --emit cdylib --target wasm32-unknown-unknown -o "$logs/storage.wasm"
 }
 test_blood() { cd "$root/blood" && blood test storage; }
@@ -64,6 +66,7 @@ fi
 
 start blood-tests test_blood
 start package-tests pnpm --filter @supergranular/storage test
+start properties pnpm storage:properties local
 start node-tests node --test blood/tests/node.test.mjs
 start worker-tests test_worker
 finish

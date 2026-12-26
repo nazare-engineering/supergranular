@@ -16,7 +16,7 @@ Wasm inside Node and a Durable Object. Files and revision ids are the same as Ty
 | `../storage/tree.blood` | The tree code, ported from `packages/storage/src/reference/prolly.ts` |
 | `../storage/engine.blood` | Revisions, commits, history and garbage collection, ported from `engine.ts` |
 | `native/` | A command-line program that runs the engine on a file with `bsqlite`, Blood's own SQLite |
-| `../wasm/` | The engine as Wasm. It imports four SQL functions from its host |
+| `../wasm/` | The engine as Wasm. It imports four SQL functions and an oversized result callback from its host |
 | `worker/` | The Durable Object and its tests |
 | `scenarios.mjs` | The checks that every host must pass |
 | `tree-scenarios.mjs` | More of them, comparing trees with the TypeScript ones |
@@ -30,9 +30,8 @@ and rolls back its own transactions, because Durable Objects don't allow `BEGIN`
 ## Differences from the TypeScript engine
 
 - SQLite must be synchronous. There is no async `Persistence` interface to implement.
-- A commit builds its tree inside the write transaction, and garbage collection also marks inside it.
-  TypeScript does both before taking the write lock, so other processes wait longer here.
-- `diff` holds all changes in memory. Scans are read in parts of about 64 KiB.
+- Node starts with a deferred transaction and retries once under the writer lock on SQLite contention.
+- The TypeScript adapter pages changes and scan entries at about 64 KiB. Native vector APIs return all results.
 - In Node, a snapshot of a file has its own read transaction, as in TypeScript. A Durable Object and an
   in-memory database have only one connection, so garbage collection keeps the trees that open snapshots
   read. The native program has no snapshots that last between commands.

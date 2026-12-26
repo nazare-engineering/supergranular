@@ -123,3 +123,81 @@ fn set_root(name: [u8], next: [u8]) needs { Sql } fails { Error } {
     if Sql.get(SELECT_BLOCK, next)? is .None { fail .MissingBlock }
     let _ = Sql.run(SET_ROOT, name, next)?
 }
+
+priv const FIRST_ROOT: str = "SELECT CAST(name AS BLOB) FROM roots WHERE name >= CAST(? AS TEXT) ORDER BY name LIMIT 1"
+priv const NEXT_ROOT: str = "SELECT CAST(name AS BLOB) FROM roots WHERE name > CAST(? AS TEXT) ORDER BY name LIMIT 1"
+/// Return a packed page. A malformed hash makes the entire page invalid.
+priv const BLOCK_PAGE: str = "SELECT CASE WHEN min(length(hash)) <> 32 OR max(length(hash)) <> 32 THEN x'00' ELSE unhex(coalesce(group_concat(hex(hash), ''), '')) END FROM (SELECT hash FROM blocks WHERE hash > ? ORDER BY hash LIMIT 2048)"
+/// Deletes the blocks in a JSON list of hex hashes. The second value must be empty: `Sql.run` always
+/// binds two.
+///
+/// Deleting blocks one by one is slow in `bsqlite` 0.0.22. Its DELETE only seeks integer and text keys,
+/// so with a BLOB key every statement reads the whole table. This reads it once for each batch.
+priv const DELETE_BLOCKS: str = "DELETE FROM blocks WHERE hash IN (SELECT unhex(value) FROM json_each(CAST(? AS TEXT))) AND hash <> ?"
+/// Keeps the list well below the 2 MB that a Durable Object can bind.
+priv const DELETE_BATCH: u64 = 10000
+priv const DELETE_PAGE: str = "DELETE FROM blocks WHERE hash > ? AND hash <= ?"
+
+priv fn has_live_hash(page: [u8], live: Set<(u64, u64, u64, u64)>) -> bool {
+    let at: u64 = 0
+    while at < page.len() {
+        if live.contains(hash_id(to_hash(page[at..at + HASH_LENGTH]))) { return true }
+        at += HASH_LENGTH
+    }
+    false
+}
+
+fn next_root(name: [u8], first: bool) -> Option<Vec<u8>> needs { Sql } fails { Error } {
+    Sql.get(if first { FIRST_ROOT } else { NEXT_ROOT }, name)?
+}
+
+fn sweep(live: Set<(u64, u64, u64, u64)>) -> (u64, u64) needs { Sql } fails { Error } {
+    let deleted: u64 = 0
+    let scanned: u64 = 0
+    let garbage: Vec<u8> = []
+    let waiting: u64 = 0
+    let last: Vec<u8> = []
+    loop {
+        let .Some(page) = Sql.get(BLOCK_PAGE, last)? else { fail .Corrupt }
+        if page.is_empty() { break }
+        if page.len() % HASH_LENGTH != 0 { fail .Corrupt }
+        let end = page[page.len() - HASH_LENGTH..]
+        // In the same transaction the bounds name exactly this page.
+        // Skip JSON encoding and individual index seeks for dead runs.
+        if !has_live_hash(page, live) {
+            let count = page.len() / HASH_LENGTH
+            if Sql.run(DELETE_PAGE, last, end)? != count { fail .Corrupt }
+            deleted += count
+            scanned += count
+            last = end.to_vec()
+            continue
+        }
+        let offset: u64 = 0
+        while offset < page.len() {
+            let hash = page[offset..offset + HASH_LENGTH]
+            offset += HASH_LENGTH
+            scanned += 1
+            if !live.contains(hash_id(to_hash(hash))) {
+                garbage.push_bytes(if waiting == 0 { "[\"" } else { "\",\"" })
+                garbage.push_bytes(std.enc.hex_str(hash))
+                waiting += 1
+                if waiting == DELETE_BATCH {
+                    delete_blocks(mut garbage, waiting)?
+                    deleted += waiting
+                    waiting = 0
+                }
+            }
+        }
+        last = end.to_vec()
+    }
+    if waiting > 0 { delete_blocks(mut garbage, waiting)? }
+    deleted += waiting
+    (deleted, scanned)
+}
+
+/// Deletes the `count` blocks in `list`, an unfinished JSON list, and empties it.
+priv fn delete_blocks(mut list: Vec<u8>, count: u64) needs { Sql } fails { Error } {
+    list.push_bytes("\"]")
+    if Sql.run(DELETE_BLOCKS, list, [])? != count { fail .Corrupt }
+    list.clear()
+}

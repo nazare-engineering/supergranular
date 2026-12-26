@@ -20,7 +20,9 @@ import {
   openStorage,
 } from "../../packages/storage/dist/node.js";
 import { openStorage as openTypeScript } from "../../packages/storage/dist/reference/index.js";
+import { encodePayload } from "../../packages/storage/dist/reference/payload.js";
 import { SqlitePersistence } from "../../packages/storage/dist/reference/persistence-sqlite.js";
+import { buildTree } from "../../packages/storage/dist/reference/prolly.js";
 import { createStorage } from "../../packages/storage/dist/storage.js";
 import {
   frameBlocks,
@@ -270,12 +272,13 @@ describe("native program on bsqlite", { skip: !runs(program) }, () => {
 const module = loadModule();
 
 describe("Wasm on Node's SQLite", () => {
-  test("imports only the four SQL functions", () => {
+  test("imports only SQL and output callbacks", () => {
     assert.deepEqual(
       WebAssembly.Module.imports(module)
         .map((i) => `${i.module}.${i.name}`)
         .sort(),
       [
+        "env.supergranular_output",
         "env.supergranular_sql_exec",
         "env.supergranular_sql_get",
         "env.supergranular_sql_run",
@@ -409,3 +412,184 @@ function runs(path) {
   }
   return true;
 }
+
+describe("incremental storage regressions", () => {
+  const key = (i) => new TextEncoder().encode(String(i).padStart(8, "0"));
+  const put = (i, value) => ({ tag: "put", key: key(i), value });
+  async function commit(store, mutations) {
+    const result = await store.commit({
+      expected: await store.head(),
+      mutations,
+    });
+    assert.equal(result.tag, "committed");
+    return result.revision;
+  }
+
+  test("mixed edits, root collapse and tail growth match canonical full builds", async (t) => {
+    const store = createMemoryStorage();
+    t.after(() => store.close());
+    const entries = new Map();
+    const replace = (i) => put(i, key(i + 1));
+    const remove = (i) => ({ tag: "delete", key: key(i) });
+    const batch = (count, fn) => Array.from({ length: count }, (_, i) => fn(i));
+    for (const mutations of [
+      batch(15000, (i) => replace(i * 2)),
+      batch(1900, (i) => (i % 3 ? replace(i * 7 + 1) : remove(i * 8))),
+      batch(1500, (i) => replace(30000 + i)),
+      batch(31000, remove),
+      batch(499, (i) => remove(i + 31000)),
+      [remove(31499)],
+      batch(4096, replace),
+    ]) {
+      for (const mutation of mutations) {
+        const id = new TextDecoder().decode(mutation.key);
+        if (mutation.tag === "delete") entries.delete(id);
+        else
+          entries.set(id, {
+            key: mutation.key,
+            value: encodePayload(mutation.value).value,
+          });
+      }
+      const expected = buildTree(
+        [...entries.keys()].sort().map((k) => entries.get(k)),
+      );
+      const revision = await commit(store, mutations);
+      assert.deepEqual((await store.revision(revision)).root, expected.root);
+    }
+  });
+
+  test("localized batches, tail splits and append diffs avoid full traversals", async (t) => {
+    const db = openDatabase(":memory:");
+    const get = db.sql.get;
+    let reads = 0;
+    db.sql.get = (...args) => {
+      reads++;
+      return get(...args);
+    };
+    const store = createStorage(module, db);
+    t.after(() => store.close());
+    const value = new Uint8Array(128);
+    const entries = Array.from({ length: 20000 }, (_, i) => put(i, value));
+    await commit(store, entries);
+    value[0]++;
+    reads = 0;
+    let head = await commit(store, entries.slice(0, 33));
+    assert.ok(reads < 20, String(reads));
+    for (let i = 20000; i < 20070; i++) {
+      reads = 0;
+      const next = await commit(store, [put(i, value)]);
+      assert.ok(reads < 20, String(reads));
+      reads = 0;
+      const changes = await Array.fromAsync(store.diff(head, next));
+      assert.deepEqual(changes, [{ tag: "added", key: key(i), after: value }]);
+      assert.ok(reads < 40, String(reads));
+      head = next;
+    }
+    reads = 0;
+    await store.collectGarbage({ keepLatest: 1 });
+    assert.ok(reads < 1000, String(reads));
+  });
+
+  test("large results run once and contains skips external values", async (t) => {
+    const db = openDatabase(":memory:");
+    const get = db.sql.get;
+    let reads = 0;
+    db.sql.get = (...args) => {
+      reads++;
+      return get(...args);
+    };
+    const store = createStorage(module, db);
+    t.after(() => store.close());
+    const value = new Uint8Array(1024 * 1024);
+    await commit(store, [put(0, value)]);
+    const snap = await store.snapshot();
+    reads = 0;
+    assert.equal(await snap.has(key(0)), true);
+    assert.equal(reads, 1);
+    reads = 0;
+    assert.deepEqual(await snap.get(key(0)), value);
+    assert.equal(reads, 2);
+    reads = 0;
+    assert.deepEqual(await Array.fromAsync(snap.scan()), [
+      { key: key(0), value },
+    ]);
+    assert.equal(reads, 2);
+    snap.close();
+  });
+
+  test("paged history, diff and scans survive repeated in-memory GC", async (t) => {
+    const store = createMemoryStorage();
+    t.after(() => store.close());
+    const items = Array.from({ length: 400 }, (_, i) =>
+      put(i, new Uint8Array(1024).fill(i)),
+    );
+    const first = await commit(store, items);
+    const last = await commit(
+      store,
+      items.map((_, i) => put(i, new Uint8Array(1024).fill(i + 1))),
+    );
+    for (let i = 0; i < 140; i++) await commit(store, []);
+    const history = store.history()[Symbol.asyncIterator]();
+    const diff = store.diff(first, last)[Symbol.asyncIterator]();
+    const snap = await store.snapshot(first);
+    assert.equal((await history.next()).done, false);
+    assert.equal((await diff.next()).done, false);
+    await commit(
+      store,
+      items.map(({ key }) => ({ tag: "delete", key })),
+    );
+    await store.collectGarbage({ keepLatest: 1 });
+    await store.collectGarbage({ keepLatest: 1 });
+    await assert.rejects(
+      store.revision(last),
+      (e) => e.storageError.tag === "revision-not-found",
+    );
+    assert.equal((await Array.fromAsync(history)).length, 142);
+    const changes = await Array.fromAsync(diff);
+    assert.equal(changes.length, 399);
+    for (const [i, change] of changes.entries()) {
+      assert.deepEqual(change.key, key(i + 1));
+      assert.deepEqual(change.before, items[i + 1].value);
+      assert.equal(change.after[0], (i + 2) % 256);
+    }
+    for (const reverse of [true, false]) {
+      const actual = await Array.fromAsync(snap.scan({ reverse, limit: 350 }));
+      const expected = reverse ? items.toReversed() : items;
+      assert.deepEqual(
+        actual,
+        expected.slice(0, 350).map(({ key, value }) => ({ key, value })),
+      );
+    }
+    snap.close();
+    assert.ok((await store.collectGarbage()).deletedBlocks > 0);
+  });
+
+  test("a concurrent WAL commit during preparation returns conflict", async (t) => {
+    const path = join(temporaryDirectory(t), "race.db");
+    const db = openDatabase(path);
+    const other = openDatabase(path);
+    const engine = new WasmEngine(module, other.sql, other.transaction);
+    const store = createStorage(module, db);
+    try {
+      const expected = await store.head();
+      const run = db.sql.run;
+      let winner;
+      db.sql.run = (...args) => {
+        if (!winner)
+          other.transaction(() => {
+            winner = engine.commit(expected, [], undefined, 123n);
+          });
+        return run(...args);
+      };
+      const result = await store.commit({
+        expected,
+        mutations: [put(1, key(2))],
+      });
+      assert.deepEqual(result, { tag: "conflict", head: winner });
+      assert.deepEqual(await store.head(), winner);
+    } finally {
+      await store.close();
+      other.close();
+    }
+  });
+});

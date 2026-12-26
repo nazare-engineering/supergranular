@@ -184,6 +184,12 @@ fn Chunker.into_single(move c: Chunker, last: bool) -> Option<Chunk> {
     c.chunks.try_pop()
 }
 
+/// The only child of a partial internal block, for collapsing the root.
+fn Chunker.only_child(c: Chunker) -> Option<[u8; 32]> {
+    if c.leaf || c.count != 1 || !c.chunks.is_empty() { return .None }
+    .Some(to_hash(c.data[c.last_key_end..c.last_key_end + HASH_LENGTH]))
+}
+
 /// An encoded node with a count of zero.
 fn empty_node(leaf: bool) -> Vec<u8> {
     let data: Vec<u8> = Vec.with_capacity_u8(1024)

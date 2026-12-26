@@ -151,7 +151,7 @@ priv fn command(args: Vec<str>) -> str needs { supergranular.storage.Sql, std.sy
         return std.enc.hex_str(id)
     }
     if args[0] == "history" && args.len() == 5 {
-        write_file(args[4], supergranular.storage.pack_history(supergranular.storage.history(unhex(args[2])?, number(args[3])?)?))?
+        write_file(args[4], supergranular.storage.pack_records(supergranular.storage.history(unhex(args[2])?, number(args[3])?)?))?
         return "ok"
     }
     if args[0] == "gc" && args.len() == 5 {

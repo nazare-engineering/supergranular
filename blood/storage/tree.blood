@@ -10,9 +10,6 @@ priv const DELETE: u8 = 0
 priv const ADDED: u8 = 1
 priv const REMOVED: u8 = 2
 priv const MODIFIED: u8 = 3
-/// Larger batches skip `rewrite` and rebuild from the list of leaves.
-priv const SPARSE_EDITS: u64 = 32
-
 /// One change to a key. The key and the encoded value are in `Edits.bytes`.
 @derive(Copy)
 struct Edit { put: bool, at: Item }
@@ -121,65 +118,58 @@ priv fn push_value(value: [u8], mut bytes: Vec<u8>, mut blocks: Vec<Chunk>) {
 fn mutate(root: [u8; 32], edits: Edits, mut blocks: Vec<Chunk>) -> [u8; 32] needs { Sql } fails { Error } {
     let count = edits.list.len()
     if count == 0 { return root }
-    let node = load_node(root)?
-    if !node.leaf && count <= SPARSE_EDITS {
-        let start = blocks.len()
-        if rewrite(root, node, edits, 0, count, true, mut blocks)? is .Some(next) { return next }
-        blocks.truncate(start)
+    let levels: Vec<Chunker> = []
+    let known = Set.new<(u64, u64, u64, u64)>()
+    rebuild(root, edits, 0, count, 0, mut levels, mut known, mut blocks)?
+    // Close partial chunks from the bottom up. A lone child with no
+    // preceding siblings anywhere above it becomes the new root.
+    while levels.len() > 1 {
+        let .Some(c) = levels.try_pop() else { fail .Corrupt }
+        c.flush()
+        let parent = levels.len() - 1
+        for chunk in c.chunks { levels[parent].push(chunk.max_key, chunk.hash) }
+        keep_new(move c.chunks, known, mut blocks)
+        if aligned(levels, 0, parent) {
+            if levels[parent].only_child() is .Some(child) { return child }
+        }
     }
-
-    let leaves: Vec<Chunk> = []
-    let known: Set<(u64, u64, u64, u64)> = Set.new<(u64, u64, u64, u64)>()
-    let _ = list_leaves(stored([], root), .None, mut leaves, mut known)?
-    let c = Chunker.new(true)
-    rechunk(leaves, edits, 0, count, mut c)?
-    c.flush()
-    finish(move c.chunks, known, mut blocks)
+    let .Some(top) = levels.try_pop() else { fail .Corrupt }
+    top.flush()
+    finish(move top.chunks, known, mut blocks)
 }
 
-priv fn stored(max_key: [u8], hash: [u8; 32]) -> Chunk {
-    Chunk { max_key: max_key.to_vec(), hash, data: [] }
+/// No partial block on any of these levels.
+priv fn aligned(levels: Vec<Chunker>, start: u64, end: u64) -> bool {
+    for i in start..end {
+        if levels[i].count > 0 || !levels[i].chunks.is_empty() { return false }
+    }
+    true
 }
 
-/// Lists the leaves below `at` and returns its height. All leaves have the same depth, so once
-/// `height` is known this doesn't read any more leaves.
-priv fn list_leaves(at: Chunk, height: Option<u64>, mut leaves: Vec<Chunk>, mut known: Set<(u64, u64, u64, u64)>) -> u64 needs { Sql } fails { Error } {
-    let _ = known.insert(hash_id(at.hash))
-    if height is .Some(0) {
-        leaves.push(stored(at.max_key, at.hash))
-        return 0
-    }
-    let node = load_node(at.hash)?
+/// Feed the changed paths into one chunker per depth. A shifted boundary
+/// carries into the next sibling, even across an old parent boundary.
+priv fn rebuild(hash: [u8; 32], edits: Edits, from: u64, to: u64, depth: u64, mut levels: Vec<Chunker>, mut known: Set<(u64, u64, u64, u64)>, mut blocks: Vec<Chunk>) needs { Sql } fails { Error } {
+    let node = load_node(hash)?
+    let _ = known.insert(hash_id(hash))
+    if levels.len() == depth { levels.push(Chunker.new(node.leaf)) }
+    if levels[depth].leaf != node.leaf { fail .Corrupt }
     if node.leaf {
-        if height is .Some(_) { fail .Corrupt }
-        leaves.push(stored(at.max_key, at.hash))
-        return 0
+        merge(node, edits, from, to, mut levels[depth])
+        return
     }
-    let below: Option<u64> = match height {
-        .Some(h) => .Some(h - 1),
-        .None => .None,
-    }
-    for i in 0..node.len() {
-        below = .Some(list_leaves(stored(node.key(i), node.child(i)), below, mut leaves, mut known)?)
-    }
-    let .Some(h) = below else { fail .Corrupt }
-    h + 1
-}
-
-/// Merges `edits[from..to]` into the leaves they fall in. A leaf is kept as it is if it has no edits
-/// and starts where a new block starts.
-priv fn rechunk(leaves: Vec<Chunk>, edits: Edits, from: u64, to: u64, mut c: Chunker) needs { Sql } fails { Error } {
     let position = from
-    for i in 0..leaves.len() {
+    for i in 0..node.len() {
         let start = position
-        position = if i + 1 == leaves.len() { to } else { edits.end_within(leaves[i].max_key, start, to) }
-        if start == position && c.count == 0 {
-            c.chunks.push(stored(leaves[i].max_key, leaves[i].hash))
+        position = if i + 1 == node.len() { to } else { edits.end_within(node.key(i), start, to) }
+        let child = node.child(i)
+        if position == start && aligned(levels, depth + 1, levels.len()) {
+            levels[depth].push(node.key(i), child)
             continue
         }
-        let node = load_node(leaves[i].hash)?
-        if !node.leaf { fail .Corrupt }
-        merge(node, edits, start, position, mut c)
+        rebuild(child, edits, start, position, depth + 1, mut levels, mut known, mut blocks)?
+        let completed = std.mem.take(mut levels[depth + 1].chunks)
+        for chunk in completed { levels[depth].push(chunk.max_key, chunk.hash) }
+        keep_new(move completed, known, mut blocks)
     }
 }
 
@@ -226,82 +216,23 @@ priv fn keep_new(move chunks: Vec<Chunk>, known: Set<(u64, u64, u64, u64)>, mut 
     }
 }
 
-/// Tries to rewrite only the paths to the edited leaves. Returns the new hash, or `.None` if that
-/// would move a boundary outside this node. `last` means that nothing follows the node on its level.
-priv fn rewrite(hash: [u8; 32], node: Node, edits: Edits, from: u64, to: u64, last: bool, mut blocks: Vec<Chunk>) -> Option<[u8; 32]> needs { Sql } fails { Error } {
-    if node.len() == 0 { return .None }
-    let max_key = node.key(node.len() - 1)
-    if node.leaf {
-        let c = Chunker.new(true)
-        merge(node, edits, from, to, mut c)
-        let .Some(chunk) = c.into_single(last) else { return .None }
-        if !std.bytes.eq(chunk.max_key, max_key) { return .None }
-        let next = chunk.hash
-        if next != hash { blocks.push(move chunk) }
-        return .Some(next)
-    }
-
-    if less(max_key, edits.key(to - 1)) { return .None }
-    let first_block = blocks.len()
-    let data = node.data.clone()
-    let position = from
-    for i in 0..node.len() {
-        if position == to { break }
-        let start = position
-        position = edits.end_within(node.key(i), start, to)
-        if start == position { continue }
-        let child_hash = node.child(i)
-        let child = load_node(child_hash)?
-        let child_last = last && i + 1 == node.len()
-        let .Some(next) = rewrite(child_hash, child, edits, start, position, child_last, mut blocks)? else {
-            if !child.leaf { return .None }
-            blocks.truncate(first_block)
-            return rechunk_children(node, edits, from, to, last, mut blocks)?
-        }
-        // Only the child's hash changes, so patch it in place.
-        let at = node.items[i].value_start
-        let _ = std.slice.copy_from(mut data[at..at + HASH_LENGTH], next)
-    }
-    let next = block_hash(data)
-    if next != hash { blocks.push(Chunk { max_key: [], hash: next, data: move data }) }
-    .Some(next)
-}
-
-/// Cuts all leaves below `node` again. Returns `.None` if the result no longer fits in one node with
-/// the same largest key.
-priv fn rechunk_children(node: Node, edits: Edits, from: u64, to: u64, last: bool, mut blocks: Vec<Chunk>) -> Option<[u8; 32]> needs { Sql } fails { Error } {
-    let leaves: Vec<Chunk> = []
-    let known: Set<(u64, u64, u64, u64)> = Set.new<(u64, u64, u64, u64)>()
-    for i in 0..node.len() {
-        leaves.push(stored(node.key(i), node.child(i)))
-        let _ = known.insert(hash_id(node.child(i)))
-    }
-    let c = Chunker.new(true)
-    rechunk(leaves, edits, from, to, mut c)?
-    if c.count > 0 {
-        if !last { return .None }
-        c.flush()
-    }
-    let count = c.chunks.len()
-    if count < 2 || !std.bytes.eq(c.chunks[count - 1].max_key, node.key(node.len() - 1)) { return .None }
-
-    let parent = Chunker.new(false)
-    for chunk in c.chunks { parent.push(chunk.max_key, chunk.hash) }
-    let .Some(chunk) = parent.into_single(last) else { return .None }
-    let next = chunk.hash
-    keep_new(move c.chunks, known, mut blocks)
-    blocks.push(move chunk)
-    .Some(next)
-}
-
 /// Returns the value of `key` in the tree at `root`.
 pub fn get(root: [u8], key: [u8]) -> Option<Vec<u8>> needs { Sql } fails { Error } {
+    lookup(root, key, true)?
+}
+
+pub fn contains(root: [u8], key: [u8]) -> bool needs { Sql } fails { Error } {
+    lookup(root, key, false)? is .Some(_)
+}
+
+priv fn lookup(root: [u8], key: [u8], fetch: bool) -> Option<Vec<u8>> needs { Sql } fails { Error } {
     let node = load_node(root)?
     loop {
         let i = node.lower_bound(key)
         if i == node.len() { return .None }
         if node.leaf {
             if !std.bytes.eq(node.key(i), key) { return .None }
+            if !fetch { return .Some([]) }
             return .Some(decode_value(node.value(i))?)
         }
         node = load_node(node.child(i))?
@@ -311,24 +242,57 @@ pub fn get(root: [u8], key: [u8]) -> Option<Vec<u8>> needs { Sql } fails { Error
 /// Returns up to `limit` entries as repeated `key || value`, each `u32 length || bytes`. Stops after
 /// the entry that reaches `max_bytes`, so that callers can read a large tree in parts.
 pub fn scan(root: [u8], lower: [u8], upper: [u8], reverse: bool, limit: u64, max_bytes: u64) -> Vec<u8> needs { Sql } fails { Error } {
+    let pending: Vec<u8> = []
+    scan_page(root, lower, upper, reverse, limit, max_bytes, mut pending)?
+}
+
+/// The private continuation holds pending subtrees in traversal order.
+/// A partial leaf also records the number of entries already visited.
+/// No connection or Wasm allocation has to outlive a page.
+pub fn scan_page(root: [u8], lower: [u8], upper: [u8], reverse: bool, limit: u64, max_bytes: u64, mut pending: Vec<u8>) -> Vec<u8> needs { Sql } fails { Error } {
     let out: Vec<u8> = []
     let remaining = limit
-    if limit > 0 { scan_node(root, lower, upper, reverse, max_bytes, mut remaining, mut out)? }
+    if limit == 0 { return out }
+    if pending.is_empty() {
+        scan_node(root, 0, lower, upper, reverse, max_bytes, mut remaining, mut out, mut pending)?
+        return out
+    }
+    let tasks = std.mem.take(mut pending)
+    if tasks.len() % (HASH_LENGTH + 1) != 0 { fail .BadInput }
+    let at: u64 = 0
+    while at < tasks.len() && remaining > 0 {
+        if out.len() >= max_bytes {
+            pending.push_bytes(tasks[at..])
+            break
+        }
+        scan_node(tasks[at..at + HASH_LENGTH], tasks[at + HASH_LENGTH].to_u64(), lower, upper, reverse, max_bytes, mut remaining, mut out, mut pending)?
+        at += HASH_LENGTH + 1
+    }
     out
 }
 
-priv fn scan_node(hash: [u8], lower: [u8], upper: [u8], reverse: bool, max_bytes: u64, mut remaining: u64, mut out: Vec<u8>) needs { Sql } fails { Error } {
+priv fn scan_node(hash: [u8], start: u64, lower: [u8], upper: [u8], reverse: bool, max_bytes: u64, mut remaining: u64, mut out: Vec<u8>, mut pending: Vec<u8>) needs { Sql } fails { Error } {
     let node = load_node(hash)?
-    for j in 0..node.len() {
-        if remaining == 0 || out.len() >= max_bytes { return }
+    for j in start..node.len() {
+        if remaining == 0 { return }
         let i = if reverse { node.len() - 1 - j } else { j }
         if node.leaf {
             if !in_range(node.key(i), lower, upper) { continue }
+            if out.len() >= max_bytes {
+                pending.push_bytes(hash)
+                pending.push(j.to_u8())
+                return
+            }
             push_span(mut out, node.key(i))
             push_span(mut out, decode_value(node.value(i))?)
             remaining -= 1
         } else if overlaps(node, i, lower, upper) {
-            scan_node(node.child(i), lower, upper, reverse, max_bytes, mut remaining, mut out)?
+            if out.len() >= max_bytes {
+                pending.push_bytes(node.child(i))
+                pending.push(0)
+            } else {
+                scan_node(node.child(i), 0, lower, upper, reverse, max_bytes, mut remaining, mut out, mut pending)?
+            }
         }
     }
 }
@@ -351,91 +315,97 @@ fn push_span(mut out: Vec<u8>, bytes: [u8]) {
 /// Returns the changes from one tree to another in key order: `1 || key || value` for added,
 /// `2 || key || value` for removed, and `3 || key || before || after` for modified.
 pub fn diff(from: [u8], to: [u8], lower: [u8], upper: [u8]) -> Vec<u8> needs { Sql } fails { Error } {
+    diff_page(from, to, lower, upper, NO_LIMIT)?
+}
+
+/// Each frame points at the next unseen entry or subtree. Keep internal
+/// references unopened until both sides have had a chance to skip them.
+priv struct Frame { node: Node, index: u64 }
+priv struct Cursor { stack: Vec<Frame> }
+
+priv fn Cursor.enter(mut c: Cursor, hash: [u8], lower: [u8]) needs { Sql } fails { Error } {
+    let node = load_node(hash)?
+    let index = node.lower_bound(lower)
+    c.stack.push(Frame { node: move node, index })
+}
+
+priv fn Cursor.ready(mut c: Cursor, upper: [u8]) -> bool {
+    while c.stack.len() > 0 {
+        let i = c.stack.len() - 1
+        let index = c.stack[i].index
+        if index < c.stack[i].node.len() {
+            if upper.len() == 0 { return true }
+            if c.stack[i].node.leaf { return less(c.stack[i].node.key(index), upper) }
+            return index == 0 || less(c.stack[i].node.key(index - 1), upper)
+        }
+        let _ = c.stack.try_pop()
+    }
+    false
+}
+
+priv fn Cursor.branch(c: Cursor) -> bool { !c.stack[c.stack.len() - 1].node.leaf }
+priv fn Cursor.key(c: Cursor) -> [u8] {
+    let i = c.stack.len() - 1
+    c.stack[i].node.key(c.stack[i].index)
+}
+priv fn Cursor.value(c: Cursor) -> [u8] {
+    let i = c.stack.len() - 1
+    c.stack[i].node.value(c.stack[i].index)
+}
+priv fn Cursor.advance(mut c: Cursor) {
+    let i = c.stack.len() - 1
+    c.stack[i].index += 1
+}
+priv fn Cursor.descend(mut c: Cursor, lower: [u8]) needs { Sql } fails { Error } {
+    let hash = to_hash(c.value())
+    c.advance()
+    c.enter(hash, lower)?
+}
+
+pub fn diff_page(from: [u8], to: [u8], lower: [u8], upper: [u8], max_bytes: u64) -> Vec<u8> needs { Sql } fails { Error } {
     let out: Vec<u8> = []
-    diff_nodes(from, to, lower, upper, mut out)?
-    out
-}
-
-priv fn diff_nodes(from: [u8], to: [u8], lower: [u8], upper: [u8], mut out: Vec<u8>) needs { Sql } fails { Error } {
-    if std.bytes.eq(from, to) { return }
-    let a = load_node(from)?
-    let b = load_node(to)?
-    if same_partitions(a, b) {
-        for i in 0..a.len() {
-            if overlaps(a, i, lower, upper) { diff_nodes(a.child(i), b.child(i), lower, upper, mut out)? }
+    if std.bytes.eq(from, to) { return out }
+    let a = Cursor { stack: [] }
+    let b = Cursor { stack: [] }
+    a.enter(from, lower)?
+    b.enter(to, lower)?
+    while out.len() < max_bytes {
+        let left = a.ready(upper)
+        let right = b.ready(upper)
+        if !left && !right { break }
+        let expand_a = left && a.branch()
+        let expand_b = right && b.branch()
+        if expand_a && expand_b && std.bytes.eq(a.value(), b.value()) {
+            a.advance()
+            b.advance()
+            continue
         }
-        return
-    }
-    // The boundaries differ, so compare every entry below. This holds both sides in memory.
-    let left: Vec<Node> = []
-    let right: Vec<Node> = []
-    load_leaves(move a, lower, upper, mut left)?
-    load_leaves(move b, lower, upper, mut right)?
-    diff_leaves(left, right, lower, upper, mut out)?
-}
-
-priv fn same_partitions(a: Node, b: Node) -> bool {
-    if a.leaf || b.leaf || a.len() != b.len() { return false }
-    for i in 0..a.len() {
-        if !std.bytes.eq(a.key(i), b.key(i)) { return false }
-    }
-    true
-}
-
-priv fn load_leaves(move node: Node, lower: [u8], upper: [u8], mut leaves: Vec<Node>) needs { Sql } fails { Error } {
-    if node.leaf {
-        if node.len() > 0 { leaves.push(move node) }
-        return
-    }
-    for i in 0..node.len() {
-        if overlaps(node, i, lower, upper) { load_leaves(load_node(node.child(i))?, lower, upper, mut leaves)? }
-    }
-}
-
-/// A position in a list of non-empty leaves.
-@derive(Copy)
-priv struct Place { leaf: u64, item: u64 }
-
-priv fn after(leaves: Vec<Node>, p: Place) -> Place {
-    if p.item + 1 < leaves[p.leaf].len() { return Place { leaf: p.leaf, item: p.item + 1 } }
-    Place { leaf: p.leaf + 1, item: 0 }
-}
-
-priv fn diff_leaves(left: Vec<Node>, right: Vec<Node>, lower: [u8], upper: [u8], mut out: Vec<u8>) needs { Sql } fails { Error } {
-    let l = Place { leaf: 0, item: 0 }
-    let r = Place { leaf: 0, item: 0 }
-    while l.leaf < left.len() || r.leaf < right.len() {
-        let order = if l.leaf == left.len() { std.Ordering.Greater }
-            else if r.leaf == right.len() { std.Ordering.Less }
-            else { std.bytes.cmp(left[l.leaf].key(l.item), right[r.leaf].key(r.item)) }
+        if expand_a { a.descend(lower)? }
+        if expand_b { b.descend(lower)? }
+        if expand_a || expand_b { continue }
+        let order = if !left { std.Ordering.Greater }
+            else if !right { std.Ordering.Less }
+            else { std.bytes.cmp(a.key(), b.key()) }
         if order is .Less {
-            let key = left[l.leaf].key(l.item)
-            if in_range(key, lower, upper) {
-                out.push(REMOVED)
-                push_span(mut out, key)
-                push_span(mut out, decode_value(left[l.leaf].value(l.item))?)
-            }
-            l = after(left, l)
+            out.push(REMOVED)
+            push_span(mut out, a.key())
+            push_span(mut out, decode_value(a.value())?)
+            a.advance()
         } else if order is .Greater {
-            let key = right[r.leaf].key(r.item)
-            if in_range(key, lower, upper) {
-                out.push(ADDED)
-                push_span(mut out, key)
-                push_span(mut out, decode_value(right[r.leaf].value(r.item))?)
-            }
-            r = after(right, r)
+            out.push(ADDED)
+            push_span(mut out, b.key())
+            push_span(mut out, decode_value(b.value())?)
+            b.advance()
         } else {
-            let key = left[l.leaf].key(l.item)
-            let before = left[l.leaf].value(l.item)
-            let now = right[r.leaf].value(r.item)
-            if !std.bytes.eq(before, now) && in_range(key, lower, upper) {
+            if !std.bytes.eq(a.value(), b.value()) {
                 out.push(MODIFIED)
-                push_span(mut out, key)
-                push_span(mut out, decode_value(before)?)
-                push_span(mut out, decode_value(now)?)
+                push_span(mut out, a.key())
+                push_span(mut out, decode_value(a.value())?)
+                push_span(mut out, decode_value(b.value())?)
             }
-            l = after(left, l)
-            r = after(right, r)
+            a.advance()
+            b.advance()
         }
     }
+    out
 }

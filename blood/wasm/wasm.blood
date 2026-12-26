@@ -10,6 +10,7 @@ pub const NOT_FOUND: i32 = -1
 
 /// Host functions must return -2 rather than throw, because an exception would skip Blood's cleanup.
 extern service HostSql {
+    fn output(data: [u8]) -> i32 = "supergranular_output"
     fn exec(sql: [u8]) -> i32 = "supergranular_sql_exec"
     fn run(sql: [u8], a: [u8], b: [u8]) -> i32 = "supergranular_sql_run"
     /// Runs a query, keeps its value in the host, and returns the value's length.
@@ -40,10 +41,11 @@ layer WasmSql: supergranular.storage.Sql needs { HostSql } {
 }
 
 /// Writes a found value into `out` if it fits, and returns its full length either way.
-priv fn answer(found: Result<Option<Vec<u8>>, supergranular.storage.Error>, mut out: [u8]) -> i32 {
+priv fn answer(found: Result<Option<Vec<u8>>, supergranular.storage.Error>, mut out: [u8]) -> i32 needs { HostSql } {
     match found {
         .Ok(.Some(value)) => {
-            if value.len() <= out.len() { let _ = std.slice.copy_from(mut out, value) }
+            if value.len() > out.len() { return HostSql.output(value) }
+            let _ = std.slice.copy_from(mut out, value)
             value.len().to_i32()
         },
         .Ok(.None) => NOT_FOUND,
@@ -87,27 +89,51 @@ pub fn apply(name: [u8], expected: [u8], edits: [u8], mut out: [u8]) -> i32 {
     provide { HostSql, WasmSql } { answer_hash(try supergranular.storage.apply(name, expected, edits), mut out) }
 }
 
+@export("supergranular_contains")
+pub fn contains(root: [u8], key: [u8]) -> i32 {
+    provide { HostSql, WasmSql } {
+        match (try supergranular.storage.contains(root, key)) {
+            .Ok(found) => if found { 1 } else { 0 },
+            .Err(e) => supergranular.storage.status(e),
+        }
+    }
+}
+
+@export("supergranular_head")
+pub fn head(mut out: [u8]) -> i32 {
+    provide { HostSql, WasmSql } { answer_hash(try supergranular.storage.head(), mut out) }
+}
+
 @export("supergranular_get")
 pub fn get(root: [u8], key: [u8], mut out: [u8]) -> i32 {
     provide { HostSql, WasmSql } { answer(try supergranular.storage.get(root, key), mut out) }
 }
 
 @export("supergranular_scan")
-pub fn scan(root: [u8], lower: [u8], upper: [u8], reverse: u32, limit: u32, max_bytes: u32, mut out: [u8]) -> i32 {
+pub fn scan(root: [u8], lower: [u8], upper: [u8], reverse: u32, limit: u32, max_bytes: u32, resume: [u8], mut out: [u8]) -> i32 {
     provide { HostSql, WasmSql } {
-        answer_list(try supergranular.storage.scan(root, lower, upper, reverse != 0, limit.to_u64(), max_bytes.to_u64()), mut out)
+        let pending = resume.to_vec()
+        match move (try supergranular.storage.scan_page(root, lower, upper, reverse != 0, limit.to_u64(), max_bytes.to_u64(), mut pending)) {
+            .Ok(page) => {
+                page.push_bytes(pending)
+                page.push_u32_be(pending.len().to_u32())
+                answer_list(.Ok(move page), mut out)
+            },
+            .Err(e) => supergranular.storage.status(e),
+        }
     }
 }
 
 @export("supergranular_diff")
-pub fn diff(from: [u8], to: [u8], lower: [u8], upper: [u8], mut out: [u8]) -> i32 {
-    provide { HostSql, WasmSql } { answer_list(try supergranular.storage.diff(from, to, lower, upper), mut out) }
+pub fn diff(from: [u8], to: [u8], lower: [u8], upper: [u8], max_bytes: u32, mut out: [u8]) -> i32 {
+    provide { HostSql, WasmSql } { answer_list(try supergranular.storage.diff_page(from, to, lower, upper, max_bytes.to_u64()), mut out) }
 }
 
-priv fn answer_list(list: Result<Vec<u8>, supergranular.storage.Error>, mut out: [u8]) -> i32 {
+priv fn answer_list(list: Result<Vec<u8>, supergranular.storage.Error>, mut out: [u8]) -> i32 needs { HostSql } {
     match list {
         .Ok(bytes) => {
-            if bytes.len() <= out.len() { let _ = std.slice.copy_from(mut out, bytes) }
+            if bytes.len() > out.len() { return HostSql.output(bytes) }
+            let _ = std.slice.copy_from(mut out, bytes)
             bytes.len().to_i32()
         },
         .Err(e) => supergranular.storage.status(e),
@@ -139,7 +165,7 @@ pub fn commit(expected: [u8], edits: [u8], has_metadata: u32, metadata: [u8], ti
 pub fn history(from: [u8], limit: u32, mut out: [u8]) -> i32 {
     provide { HostSql, WasmSql } {
         match (try supergranular.storage.history(from, limit.to_u64())) {
-            .Ok(revisions) => answer_list(.Ok(supergranular.storage.pack_history(revisions)), mut out),
+            .Ok(revisions) => answer_list(.Ok(supergranular.storage.pack_records(revisions)), mut out),
             .Err(e) => supergranular.storage.status(e),
         }
     }

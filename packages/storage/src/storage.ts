@@ -61,7 +61,8 @@ export function createStorage(
 
 /** Reads that must not notice later garbage collection go through a view. */
 interface View {
-  root: Bytes | undefined;
+  roots: Bytes[];
+  beforeSweep?: () => void;
   run<T>(body: () => T): T;
   close(): void;
   assertOpen(): void;
@@ -98,7 +99,7 @@ class BloodStorage implements Storage {
         const { id, root } = view.run(() =>
           this.#revision(wanted ?? this.#head()),
         );
-        view.root = root;
+        view.roots = [root];
         return new BloodSnapshot(this.#engine, view, id, root);
       } catch (error) {
         view.close();
@@ -164,9 +165,12 @@ class BloodStorage implements Storage {
       throw invalidInput();
     if (retain.some((id) => bytes(id).length !== 32))
       throw new StorageException({ tag: "revision-not-found" });
+    if (!this.#database.openView) {
+      for (const view of this.#views) view.beforeSweep?.();
+    }
     const pinned = this.#database.openView
       ? []
-      : [...this.#views].flatMap(({ root }) => (root ? [root] : []));
+      : [...this.#views].flatMap(({ roots }) => roots);
     return translate(() =>
       this.#transaction(() =>
         this.#engine.collectGarbage({ keepLatest: latest, retain, pinned }),
@@ -185,31 +189,51 @@ class BloodStorage implements Storage {
     this.#assertOpen();
     const view = translate(() => this.#openView());
     try {
-      // Without a view of its own, a later page could be collected, so read everything now.
-      const limit = this.#database.openView ? PAGE_REVISIONS : undefined;
-      const page = (id?: RevisionId) =>
+      const page = (id?: RevisionId, limit?: number) =>
         translate(() =>
           view.run(() => this.#engine.history(id ?? this.#head(), limit)),
         );
-      let revisions = page(from);
+      let revisions = page(from, PAGE_REVISIONS);
       for (;;) {
+        // Save the continuation before lending the mutable bytes to the caller.
+        const next =
+          revisions.length === PAGE_REVISIONS
+            ? revisions.at(-1)?.parent?.slice()
+            : undefined;
+        delete view.beforeSweep;
+        let saved: RevisionInfo[] | undefined;
+        const more = (limit?: number) => {
+          try {
+            return page(next, limit);
+          } catch (error) {
+            if (
+              error instanceof StorageException &&
+              error.storageError.tag === "revision-not-found"
+            )
+              return [];
+            throw error;
+          }
+        };
+        // A connection without a WAL view only needs a private copy if GC
+        // actually runs while this iterator is suspended.
+        if (next && !this.#database.openView)
+          view.beforeSweep = () => {
+            saved ??= more();
+          };
         for (const revision of revisions) {
           view.assertOpen();
           yield revision;
         }
-        const next = revisions.at(-1)?.parent;
-        if (!next || revisions.length !== limit) return;
+        if (!next) return;
         view.assertOpen();
-        try {
-          revisions = page(next);
-        } catch (error) {
-          if (
-            error instanceof StorageException &&
-            error.storageError.tag === "revision-not-found"
-          )
-            return;
-          throw error;
+        if (saved) {
+          for (const revision of saved) {
+            view.assertOpen();
+            yield revision;
+          }
+          return;
         }
+        revisions = more(PAGE_REVISIONS);
       }
     } finally {
       view.close();
@@ -224,22 +248,38 @@ class BloodStorage implements Storage {
     this.#assertOpen();
     const view = translate(() => this.#openView());
     try {
-      // This holds the whole diff in memory.
-      const changes = translate(() =>
-        view.run(() => {
-          const before = this.#revision(from).root;
-          const after = this.#revision(to).root;
-          return range ? this.#engine.diff(before, after, range) : [];
-        }),
+      const roots = translate(() =>
+        view.run(
+          () => [this.#revision(from).root, this.#revision(to).root] as const,
+        ),
       );
-      for (const change of changes) {
+      if (!range) return;
+      view.roots = [...roots];
+      let lower = range.lower;
+      for (;;) {
         view.assertOpen();
-        const key = change.key.slice();
-        const before = change.before?.slice();
-        const after = change.after?.slice();
-        if (before && after) yield { tag: "modified", key, before, after };
-        else if (before) yield { tag: "deleted", key, before };
-        else if (after) yield { tag: "added", key, after };
+        const { changes, full } = translate(() =>
+          view.run(() =>
+            this.#engine.diffPage(
+              roots[0],
+              roots[1],
+              { lower, upper: range.upper },
+              PAGE_BYTES,
+            ),
+          ),
+        );
+        for (const change of changes) {
+          view.assertOpen();
+          const key = change.key.slice();
+          const before = change.before?.slice();
+          const after = change.after?.slice();
+          if (before && after) yield { tag: "modified", key, before, after };
+          else if (before) yield { tag: "deleted", key, before };
+          else if (after) yield { tag: "added", key, after };
+        }
+        const last = changes.at(-1);
+        if (!last || !full) return;
+        lower = after(last.key);
       }
     } finally {
       view.close();
@@ -247,15 +287,11 @@ class BloodStorage implements Storage {
   }
 
   #head(): RevisionId {
-    const id = this.#engine.readRoot("head");
-    if (!id) throw new StorageException({ tag: "corruption" });
-    return id;
+    return this.#engine.head();
   }
 
   #revision(id: RevisionId): RevisionInfo {
-    const [found] = this.#engine.history(id, 1);
-    if (!found) throw new StorageException({ tag: "revision-not-found" });
-    return found;
+    return this.#engine.revision(id);
   }
 
   #now(): bigint {
@@ -275,7 +311,7 @@ class BloodStorage implements Storage {
   #openView(): View {
     const own = this.#database.openView?.();
     const view: View = {
-      root: undefined,
+      roots: [],
       run: (body) => (own ? this.#engine.withSql(own.sql, body) : body()),
       close: () => {
         if (this.#views.delete(view)) own?.close();
@@ -325,7 +361,10 @@ class BloodSnapshot implements Snapshot {
   }
 
   async has(key: Bytes): Promise<boolean> {
-    return (await this.get(key)) !== undefined;
+    this.#view.assertOpen();
+    return translate(() =>
+      this.#view.run(() => this.#engine.contains(this.#root, bytes(key))),
+    );
   }
 
   scan({
@@ -349,33 +388,31 @@ class BloodSnapshot implements Snapshot {
     limit: number,
   ): AsyncIterable<Entry> {
     if (!range) return;
-    let { lower, upper } = range;
+    let resume: Bytes | undefined;
     let left = limit;
     while (left > 0) {
       this.#view.assertOpen();
       const page = translate(() =>
         this.#view.run(() =>
-          this.#engine.scan(this.#root, {
-            lower,
-            upper,
-            reverse,
-            limit: Math.min(left, 0xffff_ffff),
-            maxBytes: PAGE_BYTES,
-          }),
+          this.#engine.scanPage(
+            this.#root,
+            {
+              ...range,
+              reverse,
+              limit: Math.min(left, 0xffff_ffff),
+              maxBytes: PAGE_BYTES,
+            },
+            resume,
+          ),
         ),
       );
-      let size = 0;
-      for (const { key, value } of page) {
+      for (const { key, value } of page.entries) {
         this.#view.assertOpen();
-        size += 8 + key.length + value.length;
         yield { key: key.slice(), value: value.slice() };
       }
-      left -= page.length;
-      const last = page.at(-1)?.key.slice();
-      if (!last || size < PAGE_BYTES) return;
-      if (!reverse) lower = after(last);
-      else if (last.length > 0) upper = last;
-      else return; // Nothing sorts before the empty key.
+      left -= page.entries.length;
+      if (!page.resume.length) return;
+      resume = page.resume;
     }
   }
 }

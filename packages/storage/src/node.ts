@@ -69,13 +69,29 @@ export function openDatabase(path: string): Database {
   return {
     sql: connect(db),
     transaction(body) {
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        body();
-        db.exec("COMMIT");
-      } catch (error) {
-        if (db.isTransaction) db.exec("ROLLBACK");
-        throw error;
+      // A deferred WAL transaction keeps preparation on a stable read
+      // snapshot. SQLite refuses the first write if that snapshot is stale.
+      // Replay the engine operation once under the writer lock, rechecking
+      // the head (or remarking for GC) against the latest committed state.
+      for (const begin of ["BEGIN", "BEGIN IMMEDIATE"]) {
+        db.exec(begin);
+        try {
+          body();
+          db.exec("COMMIT");
+          return;
+        } catch (error) {
+          if (db.isTransaction) db.exec("ROLLBACK");
+          const reason =
+            error instanceof Error ? (error.cause ?? error) : error;
+          if (
+            begin === "BEGIN" &&
+            reason instanceof Error &&
+            "errcode" in reason &&
+            (reason.errcode === 517 || reason.errcode === 5)
+          )
+            continue;
+          throw error;
+        }
       }
     },
     close: () => db.close(),

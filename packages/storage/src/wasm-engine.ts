@@ -96,6 +96,7 @@ interface Exports {
  * failures are thrown as an `EngineError`, except where a method says otherwise.
  */
 export class WasmEngine {
+  #overflow: Bytes | undefined;
   readonly #mainSql: Sql;
   readonly #transaction: (body: () => void) => void;
   readonly #api: Exports;
@@ -113,6 +114,10 @@ export class WasmEngine {
     this.#sql = sql;
     this.#transaction = transaction;
     const env = {
+      supergranular_output: this.#guard((pointer, length) => {
+        this.#overflow = this.#copyOut(pointer, length);
+        return length;
+      }),
       supergranular_sql_exec: this.#guard((s, sn) => {
         this.#sql.exec(this.#text(s, sn));
         return 1;
@@ -249,11 +254,29 @@ export class WasmEngine {
     );
   }
 
+  head(): Bytes {
+    return this.#hash("supergranular_head", []);
+  }
+
+  revision(id: Bytes): RevisionInfo {
+    const [revision] = this.history(id, 1);
+    if (!revision) throw new EngineError(-7, undefined);
+    return revision;
+  }
+
+  contains(root: Bytes, key: Bytes): boolean {
+    return this.#call("supergranular_contains", [root, key]).status === 1;
+  }
+
   get(root: Bytes, key: Bytes): Bytes | null {
     return this.#read("supergranular_get", [root, key], 1024);
   }
 
-  scan(
+  scan(root: Bytes, options: EngineScan = {}): EngineEntry[] {
+    return this.scanPage(root, options).entries;
+  }
+
+  scanPage(
     root: Bytes,
     {
       lower,
@@ -261,29 +284,47 @@ export class WasmEngine {
       reverse = false,
       limit = NO_LIMIT,
       maxBytes = NO_LIMIT,
-    }: EngineScan = {},
-  ): EngineEntry[] {
-    return parseEntries(
-      this.#list(
-        "supergranular_scan",
-        [root, lower ?? NONE, upper ?? NONE, Number(reverse), limit, maxBytes],
-        64 * 1024,
-      ),
+    }: EngineScan,
+    resume: Bytes = NONE,
+  ) {
+    const data = this.#list(
+      "supergranular_scan",
+      [
+        root,
+        lower ?? NONE,
+        upper ?? NONE,
+        Number(reverse),
+        limit,
+        maxBytes,
+        resume,
+      ],
+      64 * 1024 + 4,
     );
+    const end = data.length - 4;
+    const split =
+      end - new DataView(data.buffer, data.byteOffset).getUint32(end);
+    return {
+      entries: parseEntries(data.subarray(0, split)),
+      resume: data.slice(split, end),
+    };
   }
 
-  diff(
+  diff(from: Bytes, to: Bytes, range: EngineRange = {}): EngineChange[] {
+    return this.diffPage(from, to, range, NO_LIMIT).changes;
+  }
+
+  diffPage(
     from: Bytes,
     to: Bytes,
-    { lower, upper }: EngineRange = {},
-  ): EngineChange[] {
-    return parseChanges(
-      this.#list(
-        "supergranular_diff",
-        [from, to, lower ?? NONE, upper ?? NONE],
-        64 * 1024,
-      ),
+    { lower, upper }: EngineRange,
+    maxBytes: number,
+  ) {
+    const data = this.#list(
+      "supergranular_diff",
+      [from, to, lower ?? NONE, upper ?? NONE, maxBytes],
+      64 * 1024,
     );
+    return { changes: parseChanges(data), full: data.length >= maxBytes };
   }
 
   // A fresh view every time: memory can move whenever Wasm allocates.
@@ -330,6 +371,7 @@ export class WasmEngine {
       });
       const out = outputLength > 0 ? allocate(outputLength) : 0;
       if (outputLength > 0) args.push(out, outputLength);
+      this.#overflow = undefined;
       this.#hostError = undefined;
       const functions = this.#api as unknown as Record<
         string,
@@ -342,19 +384,20 @@ export class WasmEngine {
         output:
           status >= 0 && status <= outputLength
             ? this.#copyOut(out, status)
-            : undefined,
+            : this.#overflow,
       };
     } catch (error) {
       if (error instanceof WebAssembly.RuntimeError) this.#trapped = true;
       throw error;
     } finally {
+      this.#overflow = undefined;
       if (!this.#trapped)
         for (const [pointer, size] of buffers)
           this.#api.blood_free(pointer, size);
     }
   }
 
-  /** Calls again with a larger buffer if the result doesn't fit in `guess` bytes. */
+  /** Oversized results are copied by the host callback before Blood frees them. */
   #read(
     name: string,
     inputs: readonly (Argument | Bytes)[],
@@ -362,9 +405,8 @@ export class WasmEngine {
   ): Bytes | null {
     const first = this.#call(name, inputs, guess);
     if (first.status === NOT_FOUND) return null;
-    const output =
-      first.output ?? this.#call(name, inputs, first.status).output;
-    if (!output) throw new Error(`${name} changed its result's size`);
+    const output = first.output;
+    if (!output) throw new Error(`${name} returned no output`);
     return output;
   }
 
@@ -454,6 +496,10 @@ function reader(bytes: Bytes) {
   return {
     done: () => offset === bytes.length,
     byte: () => view.getUint8(offset++),
+    u64() {
+      offset += 8;
+      return view.getBigUint64(offset - 8);
+    },
     take(length: number) {
       offset += length;
       return bytes.slice(offset - length, offset);
@@ -486,23 +532,21 @@ export function parseChanges(bytes: Bytes): EngineChange[] {
   return changes;
 }
 
-/** `id || u32 length || revision block` for each. See specs/storage/binary-format.md. */
+/** Transport records emitted by Blood's pack_records. */
 export function parseHistory(bytes: Bytes): RevisionInfo[] {
   const revisions: RevisionInfo[] = [];
   const r = reader(bytes);
   while (!r.done()) {
     const id = r.take(32);
-    const data = r.span();
-    const view = new DataView(data.buffer, data.byteOffset, data.length);
-    const root = data[5] === 1 ? 38 : 6; // Magic, type and parent flag, then a parent if flagged.
-    const metadata = root + 52;
-    const hasMetadata = view.getUint32(root + 48) !== 0xffff_ffff;
+    const root = r.take(32);
+    const timestamp = r.u64();
+    const parent = r.byte() ? r.take(32) : null;
     revisions.push({
       id,
-      parent: root === 38 ? data.slice(6, 38) : null,
-      root: data.slice(root, root + 32),
-      timestamp: view.getBigUint64(root + 32),
-      ...(hasMetadata ? { metadata: data.slice(metadata) } : {}),
+      root,
+      timestamp,
+      parent,
+      ...(r.byte() ? { metadata: r.span().slice() } : {}),
     });
   }
   return revisions;

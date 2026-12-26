@@ -2,7 +2,11 @@ export type Bytes = Uint8Array;
 export type Key = Bytes;
 export type Value = Bytes;
 export type Hash = Bytes;
-export type RevisionId = Bytes;
+// Raw bytes remain valid at the boundary. Typed roots and revision IDs
+// cannot be interchanged accidentally.
+declare const identifier: unique symbol;
+export type RevisionId = Bytes & { readonly [identifier]?: "revision" };
+export type TreeRoot = Hash & { readonly [identifier]?: "tree" };
 
 export interface Entry {
   readonly key: Key;
@@ -45,7 +49,7 @@ export type Result<T, E> =
 export interface RevisionInfo {
   readonly id: RevisionId;
   readonly parent: RevisionId | null;
-  readonly root: Hash;
+  readonly root: TreeRoot;
   readonly timestamp: bigint;
   readonly metadata?: Bytes;
 }

@@ -24,28 +24,32 @@ The final partial chunk is always emitted. Empty state is one empty leaf. Nodes 
 
 Replacing one existing value rewrites only its leaf and ancestors, because values do not affect chunk boundaries. A byte-identical replacement or empty mutation batch reuses the root; a successful commit still creates a revision.
 
-For inserts, deletes, and mixed batches, the engine keeps the last mutation per key and sorts those mutations by key. For up to 32 distinct edited keys it first tries rewriting only affected paths: every edited leaf must preserve its maximum key and remain a single canonical chunk. The final leaf may be partial. If an edited leaf changes boundaries, the engine tries rechunking within its immediate parent. It skips unaffected leaf blocks and accepts the result only if the parent still has the same maximum key and remains one canonical chunk. If that fails, it discards the tentative blocks and falls back to indexing leaf references and merging mutations into affected leaves in order. An untouched leaf is reused when the chunker is at a boundary. Otherwise, the engine continues rechunking until it reaches another old leaf boundary with no pending entries. Appends are merged into the final leaf, which may have been a partial chunk.
+The Blood engine sorts edits and keeps the last mutation per key. It routes edits into children using their old maximum keys. The final child receives any append. Each depth has one chunker. When no partial chunk is open at or below a child and there are no edits for it, its reference can pass directly to the parent. Otherwise the engine descends and feeds complete chunks to the level above. A shifted boundary may carry across multiple old parents. Once boundaries align, untouched subtrees can be reused again.
 
-The internal levels are rebuilt from the resulting leaf references, and only new blocks are passed to publication. This avoids reading all values on sparse writes, but still visits the internal index; a shift in chunk boundaries can require scanning many leaves before boundaries realign. The full builder remains the canonical reference: incremental commits must produce exactly the same root bytes.
+At the end the engine flushes partial chunks from the bottom up, collapses redundant root levels and builds any new levels needed for growth. The TypeScript full builder is the canonical reference. Incremental commits must produce the same root bytes. Local edits typically touch a path per affected leaf. Adversarial boundary shifts can still require traversing the entire tree.
 
-A commit reads its base revision and tree through one stable view. File-backed SQLite uses a separate read-only WAL transaction. The view closes before publication, which still checks the live head atomically. If another writer advanced the head and GC pruned the base during preparation, the commit reports `conflict`. Private SQLite `:memory:` databases lack a second reader connection and use a copied view instead.
+## Transactions
 
-## Scans
+Node begins a deferred SQLite transaction. The first read fixes the snapshot and the first write acquires the writer lock. If the upgrade fails with SQLITE_BUSY or SQLITE_BUSY_SNAPSHOT, the adapter rolls back and retries once with BEGIN IMMEDIATE. Replaying a commit rechecks its expected head. Replaying GC rebuilds the live set. A Durable Object runs the operation in transactionSync. Native Blood storage uses its own transaction wrapper.
 
-A range-aware cursor streams entries one leaf at a time, in ascending or descending order. It prunes irrelevant child ranges and stops when the limit is reached or the consumer closes the iterator. The snapshot remains open until the caller closes it. Mutation fallback still indexes all leaf references.
+## Scans and transfer
+
+The TypeScript adapter requests approximately 64 KiB of entries per page. A single entry may exceed the target. The continuation holds pending subtree hashes in traversal order and a position for a partially consumed leaf. Both directions use the same range pruning. Closing the iterator discards its continuation. The snapshot stays open until closed by its owner.
+
+The WASM host copies oversized outputs through a synchronous callback while Blood still owns the result. Results that fit the supplied buffer use that buffer. The host decodes revision transport records separately from the persisted revision format.
 
 ## External payloads
 
-Format v2 stores values of 64 KiB or more in content-addressed blocks and leaves references in the tree. Publication includes payloads atomically, and GC follows references from retained leaves. `node benchmarks/storage/geo-ops.mjs 5` measures v2 on fresh SQLite databases.
+Format v2 stores values of 64 KiB or more in content-addressed blocks. Publication includes payloads atomically. The existence check stops at the matching leaf. Reads and GC still verify referenced payloads.
 
-## Diff
+## History and diff
 
-History and diff hold one stable read view from first iteration until completion, iterator return, or store close. A running iterator sees revisions and payloads even after another connection prunes them. A new iterator cannot open a pruned revision.
+The Node file adapter holds a read-only WAL view during iteration. In memory and on a Durable Object, active diffs pin both trees. History reads 64 revisions per page. If GC runs on a single connection during history iteration, the host first copies the remaining history for each active iterator. That exceptional path uses memory proportional to the remaining revision records. A new iterator cannot open a pruned revision.
 
-Equal roots produce an empty diff without reading tree contents. Aligned child partitions skip equal subtrees by hash. If partition boundaries differ, that partition falls back to merging two streaming range scans in key order.
+Equal roots yield no changes without reading tree contents. Two depth-first cursors merge entries in key order. When both cursors point to the same unopened subtree, they skip it by hash. Unequal partitions can require inspecting all entries. The TypeScript adapter requests about 64 KiB of changes at a time and resumes strictly after the last key. Each page can exceed the target by one change. Native methods returning vectors still materialize their results.
 
 ## Garbage collection
 
-GC marks retained revision blocks and all tree blocks reachable from them, then atomically sweeps unmarked blocks if named roots have not changed. If roots change, marking retries. Shared tree and payload blocks are visited at most once per mark attempt.
+GC marks retained revisions and reachable tree and payload blocks. Shared tree and payload blocks are visited at most once per mark attempt. The store enumerates hashes in ordered pages of up to 2,048. A wholly unreachable page is deleted by its hash interval. Mixed pages contribute individual hashes to batches of up to 10,000. Each delete checks the affected row count. The transaction covers marking and sweeping.
 
 `keepLatest` retains the newest N revisions from head. Explicit `retain` IDs keep those revision records and trees. Parent revisions outside retention may be absent; history stops at that boundary.

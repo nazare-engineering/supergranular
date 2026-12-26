@@ -9,7 +9,9 @@ import semver from "semver";
 import { name } from "./plan.mjs";
 
 assert.equal(process.env.GITHUB_ACTIONS, "true");
-assert.equal(process.env.GITHUB_EVENT_NAME, "push");
+assert.ok(
+  ["push", "workflow_dispatch"].includes(process.env.GITHUB_EVENT_NAME),
+);
 assert.equal(process.env.GITHUB_REF, "refs/heads/main");
 assert.equal(process.env.GITHUB_REPOSITORY, "nazare-engineering/supergranular");
 const npm = (...args) =>
@@ -18,7 +20,7 @@ const npm = (...args) =>
     stdio: ["ignore", "pipe", "inherit"],
   });
 const { version, previous } = JSON.parse(readFileSync("release/storage.json"));
-const tar = "candidate/storage.tgz";
+const tar = "./candidate/storage.tgz";
 const digest = `sha512-${createHash("sha512").update(readFileSync(tar)).digest("base64")}`;
 assert.equal(digest, readFileSync("candidate/integrity.txt", "utf8"));
 assert.match(version, /^\d+\.\d+\.\d+-alpha\.\d+$/);
@@ -44,7 +46,7 @@ if (versions.includes(version)) {
       (v) => semver.gt(v, version) && semver.prerelease(v)?.[0] === "alpha",
     ),
   );
-  npm(
+  const args = [
     "publish",
     tar,
     "--ignore-scripts",
@@ -53,7 +55,9 @@ if (versions.includes(version)) {
     "--tag",
     "alpha",
     "--provenance",
-  );
+  ];
+  npm(...args, "--dry-run");
+  npm(...args);
 }
 
 const temp = mkdtempSync(join(tmpdir(), "published-storage-"));

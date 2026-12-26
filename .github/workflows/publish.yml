@@ -1,6 +1,7 @@
 # npm trusts this workflow by filename. Only a human-merged release PR qualifies.
 name: Publish storage alpha
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths: [release/storage.json]
@@ -11,20 +12,39 @@ concurrency:
   cancel-in-progress: false
 jobs:
   review:
+    if: github.ref == 'refs/heads/main'
+    outputs:
+      commit: ${{ steps.target.outputs.commit }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       pull-requests: read
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: target
+        name: Resolve the latest release merge on main
+        run: |
+          commit=$(git log --first-parent -1 --format=%H -- release/storage.json)
+          test -n "$commit"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$commit" = "$GITHUB_SHA"
+          fi
+          # A retry can use repaired tooling but must verify the same package.
+          git diff --exit-code "$commit" HEAD -- packages/storage blood/storage release/storage.json pnpm-lock.yaml
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - name: Require a human merge of the repository's release branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          number=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+          commit=${{ steps.target.outputs.commit }}
+          number=$(gh api "repos/$GITHUB_REPOSITORY/commits/$commit/pulls" \
             --jq '.[] | select(.head.ref=="automation/storage-alpha" and .base.ref=="main") | .number')
           [[ "$number" =~ ^[0-9]+$ ]]
           gh api "repos/$GITHUB_REPOSITORY/pulls/$number" | jq -e \
-            --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" \
+            --arg repo "$GITHUB_REPOSITORY" --arg sha "$commit" \
             '.merged and .merged_by.type=="User" and .head.repo.full_name==$repo and .merge_commit_sha==$sha'
   verify:
     needs: review
@@ -37,6 +57,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.review.outputs.commit }}
           fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@v4
@@ -53,8 +74,9 @@ jobs:
           name: storage-alpha
           path: candidate/
           if-no-files-found: error
+          overwrite: true
   publish:
-    needs: [verify, pack]
+    needs: [review, verify, pack]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -78,12 +100,12 @@ jobs:
         run: |
           tag="v$(node -p 'require("./release/storage.json").version')"
           if git show-ref --verify --quiet "refs/tags/$tag"; then
-            test "$(git rev-list -n 1 "$tag")" = "$GITHUB_SHA"
+            test "$(git rev-list -n 1 "$tag")" = "${{ needs.review.outputs.commit }}"
           fi
           pnpm install --ignore-scripts --frozen-lockfile
           node scripts/release/registry.mjs
   release:
-    needs: publish
+    needs: [review, publish]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -98,7 +120,7 @@ jobs:
           tag="v$(jq -r .version release/storage.json)"
           jq -r .body release/storage.json > "$RUNNER_TEMP/notes.md"
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
+            gh release create "$tag" --target "${{ needs.review.outputs.commit }}" --prerelease \
               --title "Storage $tag" --notes-file "$RUNNER_TEMP/notes.md"
           fi
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "${{ needs.review.outputs.commit }}"

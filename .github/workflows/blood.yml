@@ -13,7 +13,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: blood-${{ github.event_name }}-${{ github.ref }}
+  group: blood-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   package:

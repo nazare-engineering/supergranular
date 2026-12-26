@@ -1,15 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- Collapse reused single-child branches after large deletions so the root matches a full rebuild.
-
-- Incremental tree edits now propagate changed boundaries across parents for any batch size.
-- Scans, diffs and history are paged. Oversized WASM results execute once.
-- Snapshot existence checks skip external payloads. GC batches hash enumeration and range deletion.
-- Node defers the SQLite writer lock until publication and retries once on contention.
-- TypeScript distinguishes tree roots from revision IDs while accepting raw byte arrays. The persisted format remains v2.
-
 ## 0.1.0-alpha.2
 
 - The engine is now written in Blood and included as WebAssembly. The `Storage` interface is the same, and

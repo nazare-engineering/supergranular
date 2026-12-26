@@ -139,3 +139,7 @@ You only need Blood to change the engine. It runs on Linux and Apple Silicon Mac
 Apache-2.0.
 
 Built by [Nazare Engineering](https://nazare.engineering).
+
+## Releasing storage
+
+Use [the alpha release guide](scripts/release/README.md) to add changesets, preview a package, and prepare a release for review.

@@ -1,45 +1,104 @@
-# Publishes @supergranular/storage to npm when a tag matches its version, such as v0.1.0-alpha.4.
-# npm trusts this file by its name, so there's no token. Renaming it breaks publishing.
-name: Publish to npm
+# npm trusts this workflow by filename. Only a human-merged release PR qualifies.
+name: Publish storage alpha
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: [release/storage.json]
 permissions:
   contents: read
+concurrency:
+  group: storage-alpha-publish
+  cancel-in-progress: false
 jobs:
+  review:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Require a human merge of the repository's release branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          number=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+            --jq '.[] | select(.head.ref=="automation/storage-alpha" and .base.ref=="main") | .number')
+          [[ "$number" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$number" | jq -e \
+            --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" \
+            '.merged and .merged_by.type=="User" and .head.repo.full_name==$repo and .merge_commit_sha==$sha'
   verify:
+    needs: review
     uses: ./.github/workflows/storage.yml
-  storage:
-    needs: verify
+    with:
+      full: true
+  pack:
+    needs: review
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.13.0'
+      - run: pnpm install --frozen-lockfile && pnpm build
+      - name: Reproduce the release from its parent and test the exact tarball
+        env:
+          RELEASE_ARTIFACT: candidate
+        run: node scripts/release/run.mjs verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: storage-alpha
+          path: candidate/
+          if-no-files-found: error
+  publish:
+    needs: [verify, pack]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
-      id-token: write # Proves to npm which workflow this is.
+      id-token: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24.13.0'
           registry-url: https://registry.npmjs.org
-      - name: Compare the tag with the package version
-        id: version
+      - uses: actions/download-artifact@v4
+        with:
+          name: storage-alpha
+          path: candidate
+      - name: Check tag ownership and publish verified bytes to npm alpha
         run: |
-          version=$(node -p 'require("./packages/storage/package.json").version')
-          if [ "$GITHUB_REF_NAME" = "v$version" ]; then
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::Not publishing: the tag is $GITHUB_REF_NAME, but the npm package is $version."
+          tag="v$(node -p 'require("./release/storage.json").version')"
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            test "$(git rev-list -n 1 "$tag")" = "$GITHUB_SHA"
           fi
-      - uses: pnpm/action-setup@v4
-        if: steps.version.outputs.publish
-      - name: Build and test
-        if: steps.version.outputs.publish
+          pnpm install --ignore-scripts --frozen-lockfile
+          node scripts/release/registry.mjs
+  release:
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Tag the verified commit and create the GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          pnpm install --frozen-lockfile
-          pnpm build
-          pnpm --filter @supergranular/storage test
-      - name: Publish
-        if: steps.version.outputs.publish
-        working-directory: packages/storage
-        run: npm publish --tag alpha
+          tag="v$(jq -r .version release/storage.json)"
+          jq -r .body release/storage.json > "$RUNNER_TEMP/notes.md"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
+              --title "Storage $tag" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"

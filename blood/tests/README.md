@@ -43,7 +43,31 @@ blocks in batches.
 
 ## Build and test
 
-Blood needs Linux, so CI builds both files. On Linux:
+### On a Mac
+
+You need an Apple Silicon Mac, Node 24 or later and pnpm. Install LLVM and the Blood version this repo uses:
+
+```sh
+brew install llvm lld
+
+archive=blood-0.0.22-macos-arm64.tar.gz
+curl -fLO "https://github.com/anomalyco/blood/releases/download/v0.0.22/$archive"
+echo "c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4  $archive" | shasum -a 256 -c - &&
+  mkdir -p ~/.local/bin ~/.local/blood-0.0.22 &&
+  tar -xzf "$archive" -C ~/.local/blood-0.0.22 &&
+  ln -sfn ~/.local/blood-0.0.22/blood ~/.local/bin/blood
+```
+
+With `~/.local/bin` on your `PATH`, build the Wasm module and TypeScript, and run the tests:
+
+```sh
+pnpm install
+scripts/blood/test-mac.sh
+```
+
+It skips the native program, which CI builds and tests.
+
+### On Linux x86-64
 
 ```sh
 scripts/blood/setup-linux.sh
@@ -51,15 +75,7 @@ scripts/blood/test-storage.sh
 scripts/blood/build.sh
 ```
 
-The Wasm module is committed as `packages/storage/wasm/storage.wasm`. CI fails if it doesn't match the Blood
-code. After changing that code, push, then commit the module that CI built:
-
-```sh
-rm packages/storage/wasm/storage.wasm
-gh run download RUN_ID -n storage-wasm -D packages/storage/wasm
-```
-
-To test, from the repository root (a Mac skips the native tests):
+Then test, from the repository root:
 
 ```sh
 pnpm install && pnpm build
@@ -69,6 +85,16 @@ cd blood/tests/worker && pnpm install && pnpm test
 
 `pnpm --filter @supergranular/storage test` runs the package's own tests on this engine, and those that use
 only the public interface on the TypeScript engine too.
+
+### Commit the Wasm module
+
+The Wasm module is committed as `packages/storage/wasm/storage.wasm`. After changing the Blood code, commit the
+module you built with it. CI fails if it doesn't match its own build. If that happens, commit the one CI built:
+
+```sh
+rm packages/storage/wasm/storage.wasm
+gh run download RUN_ID -n storage-wasm -D packages/storage/wasm
+```
 
 `node blood/tests/benchmark.mjs` compares speeds. CI adds its own table, which includes the
 native program, to each run's summary.

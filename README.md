@@ -131,7 +131,7 @@ pnpm build
 pnpm test
 ```
 
-You only need Blood to change the engine, and CI can build it for you: see
+You only need Blood to change the engine. It runs on Linux and Apple Silicon Macs: see
 [Build and test](blood/tests/README.md#build-and-test).
 
 ## License

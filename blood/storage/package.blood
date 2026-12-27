@@ -1,7 +1,7 @@
 /// Versioned key-value storage on SQLite.
 Package {
     name: "supergranular.storage"
-    version: "0.1.0-alpha.4"
+    version: "0.1.0-alpha.5"
     caps: [.Clock, .Fs, .Stdio]
     test_caps: [.Env]
     deps: [Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]

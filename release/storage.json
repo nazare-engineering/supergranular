@@ -1,6 +1,6 @@
 {
-  "version": "0.1.0-alpha.4",
-  "previous": "0.1.0-alpha.2",
-  "base": "f8b08bffa3655c4a1bcd4acbb1810cde0b98fae8",
-  "body": "### Improvements\n\n- Propagate changed tree boundaries across parents for any batch size. Page scans, diffs and history, and transfer oversized WASM results in one execution. Existence checks skip external payloads. Garbage collection batches hash enumeration and range deletion. Node defers the SQLite writer lock until publication and retries once on contention.\n\n### Fixes\n\n- Collapse reused single-child branches after large deletions so the root matches a full rebuild. TypeScript distinguishes tree roots from revision IDs while accepting raw byte arrays. The persisted format remains v2."
+  "version": "0.1.0-alpha.5",
+  "previous": "0.1.0-alpha.4",
+  "base": "c149f3135727f3ff5a8b0d6d26e12dc545562017",
+  "body": "### Breaking changes\n\n- Raise the minimum supported Node.js version from 24 to 26. Upgrade Node before installing this alpha.\n\n### Fixes\n\n- Build the native storage engine and the bundled WebAssembly module with Blood 0.0.25."
 }

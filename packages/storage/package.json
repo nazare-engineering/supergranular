@@ -10,7 +10,7 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=26.0.0"
   },
   "files": [
     "dist/**/*.d.ts",
@@ -48,6 +48,6 @@
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc --build"
   },
   "devDependencies": {
-    "@types/node": "^24.10.0"
+    "@types/node": "^26.6.12"
   }
 }

@@ -68,17 +68,17 @@ At 03:23 UTC daily, on manual dispatch, and before the npm publish job, the work
 
 ### On a Mac
 
-You need an Apple Silicon Mac, Node 24 or later and pnpm. Install LLVM and the Blood version this repo uses:
+You need an Apple Silicon Mac, Node 26 or later and pnpm. Install LLVM and the Blood version this repo uses:
 
 ```sh
 brew install llvm lld
 
-archive=blood-0.0.22-macos-arm64.tar.gz
-curl -fLO "https://github.com/anomalyco/blood/releases/download/v0.0.22/$archive"
-echo "c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4  $archive" | shasum -a 256 -c - &&
-  mkdir -p ~/.local/bin ~/.local/blood-0.0.22 &&
-  tar -xzf "$archive" -C ~/.local/blood-0.0.22 &&
-  ln -sfn ~/.local/blood-0.0.22/blood ~/.local/bin/blood
+archive=blood-0.0.25-macos-arm64.tar.gz
+curl -fLO "https://github.com/anomalyco/blood/releases/download/v0.0.25/$archive"
+echo "d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566  $archive" | shasum -a 256 -c - &&
+  mkdir -p ~/.local/bin ~/.local/blood-0.0.25 &&
+  tar -xzf "$archive" -C ~/.local/blood-0.0.25 &&
+  ln -sfn ~/.local/blood-0.0.25/blood ~/.local/bin/blood
 ```
 
 With `~/.local/bin` on your `PATH`, build the Wasm module and TypeScript, and run the tests:

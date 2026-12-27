@@ -3,8 +3,8 @@
 # Used by CI and the dev container. Clang 18, Ubuntu's default, can't build Blood's Wasm output.
 set -euo pipefail
 
-version=0.0.22
-sha256=f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
+version=0.0.25
+sha256=0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
 llvm=23
 llvm_key=6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
 target="$HOME/.local/blood-$version"

@@ -14,7 +14,7 @@ needs nothing else, because SQLite is included as Blood's own `bsqlite` package.
 
 ## Install
 
-It's tested with Blood 0.0.22 on Linux x86-64.
+It's tested with Blood 0.0.25 on Linux x86-64.
 
 ```sh
 blood pkg add github:nazare-engineering/supergranular@v0.1.0-alpha.4 --name supergranular.storage --path blood/storage

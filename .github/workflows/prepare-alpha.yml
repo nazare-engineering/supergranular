@@ -10,16 +10,17 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions:
-      contents: write
-      pull-requests: read
+    outputs:
+      version: ${{ steps.preview.outputs.version }}
+      digest: ${{ steps.patch.outputs.digest }}
+      old: ${{ steps.patch.outputs.old }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.13.0'
       - run: pnpm install --frozen-lockfile && pnpm build
@@ -39,26 +40,69 @@ jobs:
           git diff --cached --check
           git commit -m "Release storage $VERSION"
           node scripts/release/run.mjs verify
-      - name: Push the generated branch and link to review
+      - id: patch
         if: steps.preview.outputs.version
+        run: |
+          old=$(git rev-parse --verify --quiet refs/remotes/origin/automation/storage-alpha || true)
+          if [[ -n "$old" ]]; then
+            # Recreate the existing branch from a trusted parent. Never use
+            # Git author metadata as proof that the branch is safe to replace.
+            git merge-base --is-ancestor "$old^1" "$GITHUB_SHA"
+            node scripts/release/check-branch.mjs "$old"
+          fi
+          git diff --binary HEAD^ HEAD > "$RUNNER_TEMP/release.patch"
+          echo "old=$old" >> "$GITHUB_OUTPUT"
+          echo "digest=$(sha256sum "$RUNNER_TEMP/release.patch" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.preview.outputs.version
+        with:
+          name: release-patch
+          path: ${{ runner.temp }}/release.patch
+          if-no-files-found: error
+          overwrite: true
+      - if: "!steps.preview.outputs.version && success()"
+        run: echo 'No pending storage changesets.' >> "$GITHUB_STEP_SUMMARY"
+  push:
+    needs: prepare
+    if: needs.prepare.outputs.version != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-patch
+          path: ${{ runner.temp }}/patch
+      - name: Apply the tested release diff
+        env:
+          DIGEST: ${{ needs.prepare.outputs.digest }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          file="$RUNNER_TEMP/patch/release.patch"
+          test "$(sha256sum "$file" | cut -d' ' -f1)" = "$DIGEST"
+          git apply --index "$file"
+          git diff --cached --name-only | grep -Ev '^([.]changeset/[a-zA-Z0-9_-]+[.]md|release/storage[.]json|packages/storage/(package[.]json|CHANGELOG[.]md)|blood/storage/(README[.]md|package[.]blood))$' > "$RUNNER_TEMP/unexpected" || test "$?" = 1
+          test ! -s "$RUNNER_TEMP/unexpected"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Release storage $VERSION"
+      - name: Push the generated branch and link to review
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.preview.outputs.version }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          OLD: ${{ needs.prepare.outputs.old }}
         run: |
           branch=automation/storage-alpha
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
-          old=$(git rev-parse --verify "refs/remotes/origin/$branch" || true)
-          if [[ -n "$old" ]]; then
-            test "$(git show -s --format=%ae "$old")" = '41898282+github-actions[bot]@users.noreply.github.com'
-            git show "$old:release/storage.json" | jq -e '.version and .base'
-          fi
           gh auth setup-git
-          git push --force-with-lease="refs/heads/$branch:$old" origin "HEAD:refs/heads/$branch"
+          git push --force-with-lease="refs/heads/$branch:$OLD" origin "HEAD:refs/heads/$branch"
           url=$(gh pr list --base main --head "$branch" --json url --jq '.[0].url // empty')
           if [[ -z "$url" ]]; then
             url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1&title=Release%20storage%20$VERSION"
           fi
           echo "[Review storage $VERSION]($url)" >> "$GITHUB_STEP_SUMMARY"
           echo "Merging this PR starts publication to npm alpha." >> "$GITHUB_STEP_SUMMARY"
-      - if: "!steps.preview.outputs.version && success()"
-        run: echo 'No pending storage changesets.' >> "$GITHUB_STEP_SUMMARY"

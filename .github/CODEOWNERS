@@ -1,0 +1,11 @@
+# Route changes to the release and build trust boundaries to the maintainer.
+/.github/ @fedorivanenko
+/scripts/ @fedorivanenko
+/release/ @fedorivanenko
+/.changeset/config.json @fedorivanenko
+**/package.json @fedorivanenko
+**/pnpm-lock.yaml @fedorivanenko
+**/pnpm-workspace.yaml @fedorivanenko
+/blood/package.lock @fedorivanenko
+/blood/storage/package.blood @fedorivanenko
+/packages/storage/wasm/ @fedorivanenko

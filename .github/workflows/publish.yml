@@ -15,12 +15,14 @@ jobs:
     if: github.ref == 'refs/heads/main'
     outputs:
       commit: ${{ steps.target.outputs.commit }}
+      version: ${{ steps.target.outputs.version }}
+      previous: ${{ steps.target.outputs.previous }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -34,7 +36,16 @@ jobs:
           fi
           # A retry can use repaired tooling but must verify the same package.
           git diff --exit-code "$commit" HEAD -- packages/storage blood/storage release/storage.json pnpm-lock.yaml
+          version=$(jq -er .version release/storage.json)
+          previous=$(jq -er .previous release/storage.json)
+          alpha='^[0-9]+[.][0-9]+[.][0-9]+-alpha[.][0-9]+$'
+          [[ "$version" =~ $alpha && "$previous" =~ $alpha ]]
+          if git show-ref --verify --quiet "refs/tags/v$version"; then
+            test "$(git rev-list -n 1 "v$version")" = "$commit"
+          fi
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
       - name: Require a human merge of the repository's release branch
         env:
           GH_TOKEN: ${{ github.token }}
@@ -53,15 +64,17 @@ jobs:
       full: true
   pack:
     needs: review
+    outputs:
+      integrity: ${{ steps.digest.outputs.integrity }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.review.outputs.commit }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.13.0'
       - run: pnpm install --frozen-lockfile && pnpm build
@@ -69,7 +82,14 @@ jobs:
         env:
           RELEASE_ARTIFACT: candidate
         run: node scripts/release/run.mjs verify
-      - uses: actions/upload-artifact@v4
+      - id: digest
+        run: |
+          integrity="sha512-$(openssl dgst -sha512 -binary candidate/storage.tgz | openssl base64 -A)"
+          test "$integrity" = "$(cat candidate/integrity.txt)"
+          echo "integrity=$integrity" >> "$GITHUB_OUTPUT"
+          echo "Release commit: ${{ needs.review.outputs.commit }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Artifact: $integrity" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: storage-alpha
           path: candidate/
@@ -79,46 +99,84 @@ jobs:
     needs: [review, verify, pack]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    environment: npm-alpha
     permissions:
-      contents: read
       id-token: write
+      actions: read
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      # No checkout, dependency installation, or package execution in this job.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.13.0'
-          registry-url: https://registry.npmjs.org
-      - uses: actions/download-artifact@v4
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: storage-alpha
           path: candidate
-      - name: Check tag ownership and publish verified bytes to npm alpha
+      - name: Publish only the verified alpha tarball
+        env:
+          VERSION: ${{ needs.review.outputs.version }}
+          PREVIOUS: ${{ needs.review.outputs.previous }}
+          INTEGRITY: ${{ needs.pack.outputs.integrity }}
         run: |
-          tag="v$(node -p 'require("./release/storage.json").version')"
-          if git show-ref --verify --quiet "refs/tags/$tag"; then
-            test "$(git rev-list -n 1 "$tag")" = "${{ needs.review.outputs.commit }}"
+          set -euo pipefail
+          file=./candidate/storage.tgz
+          test "sha512-$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)" = "$INTEGRITY"
+          tar -xOzf "$file" package/package.json | jq -e --arg version "$VERSION" '
+            .name == "@supergranular/storage" and .version == $version and
+            .publishConfig == {"access":"public","tag":"alpha"}'
+          pkg=@supergranular/storage
+          versions=$(npm view "$pkg" versions --json --prefer-online)
+          if jq -e --arg v "$VERSION" 'index($v) != null' <<< "$versions"; then
+            test "$(npm view "$pkg@$VERSION" dist.integrity --prefer-online)" = "$INTEGRITY"
+            exit 0
           fi
-          pnpm install --ignore-scripts --frozen-lockfile
-          node scripts/release/registry.mjs
+          test "$(npm view "$pkg" dist-tags.alpha --prefer-online)" = "$PREVIOUS"
+          test "$(jq -r '.[]' <<< "$versions" | grep -E '^[0-9]+[.][0-9]+[.][0-9]+-alpha[.][0-9]+$' | sort -V | tail -1)" = "$PREVIOUS"
+          args=(publish "$file" --ignore-scripts --access public --tag alpha --provenance)
+          npm "${args[@]}" --dry-run
+          npm "${args[@]}"
+  smoke:
+    needs: [review, pack, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.13.0'
+          package-manager-cache: false
+      - name: Verify the registry and test a clean installation
+        env:
+          VERSION: ${{ needs.review.outputs.version }}
+          INTEGRITY: ${{ needs.pack.outputs.integrity }}
+        run: node scripts/release/registry.mjs
   release:
-    needs: [review, publish]
+    needs: [review, pack, smoke]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Tag the verified commit and create the GitHub prerelease
         env:
           GH_TOKEN: ${{ github.token }}
+          INTEGRITY: ${{ needs.pack.outputs.integrity }}
         run: |
           tag="v$(jq -r .version release/storage.json)"
           jq -r .body release/storage.json > "$RUNNER_TEMP/notes.md"
+          {
+            echo
+            echo "Package source: ${{ needs.review.outputs.commit }}"
+            echo "Publication workflow: $GITHUB_SHA"
+            echo "npm integrity: $INTEGRITY"
+          } >> "$RUNNER_TEMP/notes.md"
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" --target "${{ needs.review.outputs.commit }}" --prerelease \
               --title "Storage $tag" --notes-file "$RUNNER_TEMP/notes.md"

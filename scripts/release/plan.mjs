@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
   cpSync,
-  existsSync,
   mkdirSync,
   readFileSync,
   rmSync,
@@ -106,9 +105,9 @@ export async function plan(dir, base) {
   return { release, updates };
 }
 
-export async function candidate(mode, dir) {
+export async function candidate(mode, dir, revision = "HEAD") {
   const verify = mode === "verify";
-  const base = git("rev-parse", verify ? "HEAD^1" : "HEAD");
+  const base = git("rev-parse", verify ? `${revision}^1` : "HEAD");
   if (verify) {
     // Recreate the reviewed plan from the actual first parent. Reject stale
     // release branches and any additional edits in the release commit.
@@ -143,11 +142,24 @@ export async function candidate(mode, dir) {
   const { release, updates } = result;
   if (verify) {
     assert.deepEqual(
-      git("diff", "--name-only", base, "HEAD").split("\n").sort(),
+      git("diff", "--name-only", base, revision).split("\n").sort(),
       [...updates.keys()].sort(),
     );
-    for (const [file, data] of updates)
-      assert.equal(existsSync(file) ? read(".", file) : null, data, file);
+    for (const [file, data] of updates) {
+      const entry = git("ls-tree", revision, "--", file);
+      if (data === null) assert.equal(entry, "", file);
+      else {
+        assert.match(entry, /^100644 blob /, file);
+        assert.equal(
+          execFileSync("git", ["show", `${revision}:${file}`], {
+            encoding: "utf8",
+          }),
+          data,
+          file,
+        );
+        if (revision === "HEAD") assert.equal(read(".", file), data, file);
+      }
+    }
   } else {
     for (const [file, data] of updates) {
       const target = join(mode === "write" ? "." : dir, file);

@@ -14,7 +14,9 @@ blood/
   engine/     trusted runtime and policy
 ```
 
-Dependencies: compute -> storage; discovery -> compute (and storage where necessary); engine -> storage, compute, discovery. Lower-level packages never depend on engine. Applications can use packages independently. Engine is a composition and authority boundary, not another data transformation layer.
+Compute depends on storage. Discovery depends on compute. Engine assembles all three and controls access to host services. Lower-level packages never depend on engine. Applications can use storage or compute independently.
+
+Discovery uses compute's public contracts. Compute keeps its keys, dependency records and materialization format private. If discovery needs durable candidate history, engine supplies a narrow interface for saving and retrieving candidates.
 
 ### Storage (existing)
 
@@ -24,7 +26,13 @@ Preserve the current [storage semantics](storage/semantics.md), canonical Prolly
 
 A producer is an ordinary Blood function with a declared input/output contract and explicit service requirements. Start with statically registered functions; derives and dynamic loading are optional later integration mechanisms.
 
-A demand identifies a typed value and its arguments. Resolve finds a producer, checks a prior materialization, and evaluates only when necessary. Record observed reads and nested resolutions, producer version, configuration and external evidence identities. Persist result and dependency metadata atomically. Validate against the current relevant inputs before publication; retry or discard on conflicts. Detect cycles and deduplicate in-flight work. Never hold a storage write transaction across inference or network calls.
+A demand identifies a typed value and its arguments. Resolve finds a producer, checks any cached result and evaluates only when necessary. Detect cycles and deduplicate in-flight work. Never hold a storage write transaction across inference or network calls.
+
+**Dependencies.** Read from a consistent snapshot. Record each point read and its observed value or absence. For range and prefix scans, record the bounds, direction, limit and a fingerprint of the ordered results, including empty results. An insertion can change a scan even when every previously returned key is unchanged. Track nested resolutions, producer version, configuration and external evidence identities alongside these reads.
+
+**Publication.** Commit the result and dependency records together using the snapshot revision as the expected head. On conflict, revalidate the dependencies and publication preconditions against a fresh snapshot. If they still hold, retry the same result using that snapshot's revision. An unrelated write must not trigger another model call. If inputs changed, discard the stale result and resolve again. Bound retries and honor cancellation.
+
+**Retention.** Compute identifies the revisions needed by active work, provenance, replay and rollback. Persist retention requirements that must survive restart alongside the corresponding records. The storage owner coordinates collection with active readers and passes required revision IDs to `collect_garbage`. An open snapshot protects its data only when collection runs through the same storage handle.
 
 External observations have explicit freshness policies. Model calls are nondeterministic effects: record their request, response and configuration; distinguish replay from fresh execution. A failed or partial run is not a successful materialization. Preserve provenance and distinguish absent evidence from failed retrieval.
 
@@ -48,7 +56,7 @@ A Blood application supplies domain schemas, initial producers, goals, evaluatio
 
 Use a native Linux container as the first reference host, with a persistent volume, pinned Blood compiler and a separately isolated producer runner. Host adapters supply platform services; engine itself is deployment-independent. Existing Node and Cloudflare storage support remains intact. Cloudflare dynamic execution and remote compilation are future host options, not requirements for the first application.
 
-Native storage currently documents a bsqlite mixed-client lost-commit bug ([upstream #4048](https://github.com/anomalyco/blood/issues/4048)). Use exclusive native database ownership, backups and restore tests. Storage is alpha; retain original source data independently.
+Use exclusive native database ownership. With Blood 0.0.22, opening a file through `bsqlite` while SQLite had it open could lose a committed write. [Upstream #4048](https://github.com/anomalyco/blood/issues/4048) is closed. Keep the restriction until a regression test verifies concurrent access with the pinned Blood 0.0.25 toolchain. Test backup and restore, and retain original source data independently while storage is in alpha.
 
 ## First vertical slice: Sales Intelligence
 
@@ -57,7 +65,7 @@ Develop the application in a separate repository against pinned Supergranular pa
 1. Implement static producer registration, resolve, dependency recording and atomic publication in compute.
 2. Implement minimal engine composition and a Blood application entry point.
 3. Integrate SI source ingestion and mediated inference/retrieval services; keep domain logic outside Supergranular.
-4. Demonstrate repeat requests reuse valid materializations, changed evidence invalidates affected results only, unrelated updates do not recompute, and restart preserves state. Test conflicts, cycles, partial retrieval, cancellation and failures.
+4. Verify that repeated demands reuse results across restarts. Insert a previously missing key and add a record inside a scanned range. Each change should invalidate only affected results. Race publication with an unrelated write and verify that inference runs once. Test conflicting inputs, retention across collection and restart, cycles, partial retrieval, cancellation and failures.
 5. Prototype pinned runtime compilation and isolated execution with a narrow ABI. Demonstrate denial of unauthorized capabilities and resource exhaustion handling.
 6. Implement discovery: generate, compile, evaluate, approve, register and reuse one previously missing producer. Demonstrate rejection and rollback.
 
@@ -65,4 +73,6 @@ Develop the application in a separate repository against pinned Supergranular pa
 
 No storage rewrite, graph package, distributed scheduler, custom workflow language or mandatory cloud platform in the first milestone. No unrestricted self-modification.
 
-Validate Blood service/ABI support, dynamic loading, sandbox integration and compiler isolation experimentally. Define exact typed key encoding, producer identity, dependency validation and recovery semantics in the compute specification before implementation. Decide promotion criteria with application evaluations. This document proposes boundaries and sequencing, not a verified implementation.
+Before implementing compute, specify typed key encoding, producer identity, dependency validation, conflict retries, retention and recovery in `specs/compute/semantics.md`.
+
+Validate Blood service and ABI support, dynamic loading, sandbox integration and compiler isolation experimentally. Decide promotion criteria with application evaluations. This document proposes boundaries and sequencing, not a verified implementation.

@@ -3,7 +3,7 @@ import { randomInt } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   loadModule,
   openDatabase,
@@ -172,28 +172,37 @@ async function check({ size, reverse, steps }, file = ":memory:") {
 }
 
 console.log(`Storage properties: ${tier}, seed ${seed}`);
-const result = await fc.check(
+function reportRuns() {
+  return {
+    onAllRunsComplete(result) {
+      if (!result.failed) {
+        console.log(`Passed ${result.numRuns} generated sequences`);
+      } else if (result.counterexamplePath !== null) {
+        console.error(
+          `Replay: FC_SEED=${result.seed} FC_PATH='${result.counterexamplePath}' pnpm storage:properties ${tier}`,
+        );
+      }
+    },
+  };
+}
+
+await fc.assert(
   fc.asyncProperty(scenario, async (input) => check(input)),
   {
     seed,
     numRuns: path ? 1 : runs[tier],
     path,
+    plugins: [reportRuns],
   },
 );
-if (result.failed) {
-  console.error("Shrunk sequence:", fc.stringify(result.counterexample));
-  console.error(
-    `Replay: FC_SEED=${result.seed} FC_PATH='${result.counterexamplePath}' pnpm storage:properties ${tier}`,
-  );
-  throw result.errorInstance ?? new Error(result.error);
-}
-console.log(`Passed ${result.numRuns} generated sequences`);
 if (path) process.exit(0);
 const dir = mkdtempSync(join(tmpdir(), "storage-props-"));
 try {
-  for (const [i, input] of fc
-    .sample(scenario, { seed, numRuns: tier === "nightly" ? 100 : 3 })
-    .entries()) {
+  const samples = await fc.sample(scenario, {
+    seed,
+    numRuns: tier === "nightly" ? 100 : 3,
+  });
+  for (const [i, input] of samples.entries()) {
     await check(input, join(dir, String(i)));
   }
 } finally {

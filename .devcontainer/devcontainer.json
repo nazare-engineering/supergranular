@@ -3,8 +3,8 @@
   "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
   "features": {
     "ghcr.io/devcontainers/features/node:1": {
-      "version": "24.13.0",
-      "pnpmVersion": "12.18.0"
+      "version": "26.15.1",
+      "pnpmVersion": "12.31.0"
     }
   },
   "hostRequirements": { "cpus": 2, "memory": "8gb" },

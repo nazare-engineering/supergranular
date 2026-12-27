@@ -123,7 +123,7 @@ Everything here was measured in one run with Node 24 on GitHub's servers. To run
 
 ## Development
 
-You need Node 24 or later and pnpm.
+You need Node 26 or later and pnpm.
 
 ```sh
 pnpm install

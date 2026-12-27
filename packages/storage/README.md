@@ -11,7 +11,7 @@ Embedded, versioned byte-key/byte-value storage for Supergranular.
 npm install @supergranular/storage@alpha
 ```
 
-It has no dependencies and is an ES module. It runs on Node 24 or later, with Node's built-in SQLite, and in
+It has no dependencies and is an ES module. It runs on Node 26 or later, with Node's built-in SQLite, and in
 Cloudflare Durable Objects. The engine is written in [Blood](https://blood-lang.org) and included as
 WebAssembly, so you don't need Blood.
 

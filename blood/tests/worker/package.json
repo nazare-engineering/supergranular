@@ -1,8 +1,11 @@
 {
   "name": "supergranular-tests-worker",
   "private": true,
+  "engines": {
+    "node": ">=26.0.0"
+  },
   "type": "module",
-  "packageManager": "pnpm@12.18.0",
+  "packageManager": "pnpm@12.31.0",
   "scripts": {
     "test": "vitest run",
     "benchmark:check": "wrangler deploy --config wrangler.benchmark.jsonc --dry-run"

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.0-alpha.5
+
+### Breaking changes
+
+- Raise the minimum supported Node.js version from 24 to 26. Upgrade Node before installing this alpha.
+
+### Fixes
+
+- Build the native storage engine and the bundled WebAssembly module with Blood 0.0.25.
+
 ## 0.1.0-alpha.4
 
 ### Improvements

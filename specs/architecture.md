@@ -12,9 +12,11 @@ blood/
   compute/    incremental computation
   discovery/  program synthesis
   engine/     trusted runtime and policy
+  harness/    optional producer-local reasoning library
+  studio/     optional inspection and management application
 ```
 
-Compute depends on storage. Discovery depends on compute. Engine assembles all three and controls access to host services. Lower-level packages never depend on engine. Applications can use storage or compute independently.
+Compute depends on storage. Discovery depends on compute. Engine assembles all three and controls access to host services. Lower-level packages never depend on engine. Applications can use storage or compute independently. Harness and Studio are proposed additions, not prerequisites for the core. The tree describes logical package boundaries; distribution and frontend layout may differ.
 
 Discovery uses compute's public contracts. Compute keeps its keys, dependency records and materialization format private. If discovery needs durable candidate history, engine supplies a narrow interface for saving and retrieving candidates.
 
@@ -50,6 +52,24 @@ The trusted computing base includes engine, storage and critical compute logic, 
 
 Initial engine is a small composition library: open storage, register static producers, provision services, accept demands and manage lifecycle. Add durable job recovery as needed; add dynamic execution and promotion before enabling generated producers. Do not build a separate distributed orchestrator now.
 
+### Harness (optional library)
+
+Harness provides reusable reasoning primitives inside individual producers: hypothesis generation, isolated reasoning contexts, evidence and justification tracking, challenge and revision, and bounded investigation loops. It does not schedule dependencies between producers or own application lifecycle. Start with SI-specific implementations and extract stable abstractions after evaluation.
+
+Producer-local reasoning state can persist through mediated compute/storage interfaces. Other producers may consume explicitly exposed results or authorized inspection projections; they need not depend on private reasoning state. Engine remains responsible for capability enforcement and compute for publication and invalidation.
+
+### Studio (optional application)
+
+Studio is the human-facing development and operations environment. It consumes public, versioned inspection and management interfaces, never private storage keys or compute internals. Applications run independently of Studio. Start alongside compute and minimal engine, before discovery.
+
+Initial scope: knowledge and revision explorer, producer registry, dependency visualization, execution history and failures, manual demand invocation, inference cost and latency. Later add candidate source and evaluation review, authorized promotion and rollback, capability configuration, and producer-exposed evidence and hypotheses. Engine enforces authorization for every management action; Studio is not a trusted execution authority. Redact secrets and restrict sensitive traces and evidence by access policy.
+
+### Blood ecosystem reuse
+
+Prefer Blood-native primitives over parallel framework abstractions. Evaluate first-party services/layers, structured concurrency, scheduling, HTTP/MCP, configuration, telemetry, graph algorithms, verification, CLI and compiler facilities. Evaluate type-o for inference and structured tool calls. Consider Blood ui.web or a React frontend for Studio; do not commit to a UI stack before a prototype.
+
+Keep inference, service adapters, evaluation, compilation and server interfaces small and extract independent packages only when actual consumers justify them. Persistent graph semantics remain conditional. Pin compiler and dependency versions, verify licenses and compatibility, run conformance and failure tests, and isolate generated code independently of language-level effects. Ecosystem candidates are not approved dependencies; availability on development branches does not establish compatibility with the pinned toolchain.
+
 ## Application and deployment
 
 A Blood application supplies domain schemas, initial producers, goals, evaluation criteria and service configuration. Its evolving producer registry and data persist across restarts. The trusted runtime and initial application are deployed conventionally; approved generated producers can be activated without redeploying the container.
@@ -67,7 +87,8 @@ Develop the application in a separate repository against pinned Supergranular pa
 3. Integrate SI source ingestion and mediated inference/retrieval services; keep domain logic outside Supergranular.
 4. Verify that repeated demands reuse results across restarts. Insert a previously missing key and add a record inside a scanned range. Each change should invalidate only affected results. Race publication with an unrelated write and verify that inference runs once. Test conflicting inputs, retention across collection and restart, cycles, partial retrieval, cancellation and failures.
 5. Prototype pinned runtime compilation and isolated execution with a narrow ABI. Demonstrate denial of unauthorized capabilities and resource exhaustion handling.
-6. Implement discovery: generate, compile, evaluate, approve, register and reuse one previously missing producer. Demonstrate rejection and rollback.
+6. Build the initial Studio against public inspection and demand interfaces; verify that application execution works without Studio. Extract reusable producer-local harness primitives only after SI experiments establish their value.
+7. Implement discovery: generate, compile, evaluate, approve, register and reuse one previously missing producer. Demonstrate rejection and rollback.
 
 ## Non-goals and open questions
 
